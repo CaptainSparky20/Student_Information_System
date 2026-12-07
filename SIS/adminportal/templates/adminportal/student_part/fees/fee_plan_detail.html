@@ -7,14 +7,26 @@
 <div class="max-w-7xl mx-auto mt-10 p-6 bg-white/10 rounded-2xl shadow-lg backdrop-blur border border-white/20">
 
   <!-- Header -->
-  <div class="flex items-center justify-between mb-6">
+  <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
     <h1 class="text-3xl font-bold text-white">Fee Plan Detail</h1>
-    <div class="flex gap-2">
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'adminportal:fee_plan_edit' plan.id %}"
+         class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition">
+        Edit Plan
+      </a>
       <form method="post" action="{% url 'adminportal:fee_plan_generate_installments' plan.id %}" class="inline">
         {% csrf_token %}
         <button type="submit"
                 class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg font-medium transition">
           Generate / Update Installments
+        </button>
+      </form>
+      <form method="post" action="{% url 'adminportal:fee_plan_delete' plan.id %}" class="inline">
+        {% csrf_token %}
+        <button type="submit"
+                onclick="return confirm('Delete this fee plan and all its installments?');"
+                class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-medium transition">
+          Delete Plan
         </button>
       </form>
       <a href="{% url 'adminportal:fee_plan_list' %}"

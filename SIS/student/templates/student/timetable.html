@@ -1,0 +1,48 @@
+{% extends "student/base_student.html" %}
+{% block title %}My Class Timetable{% endblock %}
+
+{% block content_inner %}
+<div class="space-y-6 text-white">
+  <div>
+    <h1 class="text-3xl font-bold">My Weekly Timetable</h1>
+    <p class="text-gray-300 text-sm mt-1">Weekly class schedule across your enrolled class groups.</p>
+  </div>
+
+  {% if has_slots %}
+    <div class="space-y-6">
+      {% for day in schedule %}
+        {% if day.slots %}
+          <div class="bg-white/5 rounded-xl p-5 border border-white/15">
+            <h2 class="text-lg font-bold text-blue-300 mb-3">{{ day.day_name }}</h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {% for slot in day.slots %}
+                <div class="p-4 rounded-lg bg-white/5 border border-white/10 flex items-start justify-between gap-3">
+                  <div>
+                    <div class="font-semibold text-white">
+                      {{ slot.subject.name }}
+                      <span class="text-xs font-mono text-blue-200">({{ slot.subject.code }})</span>
+                    </div>
+                    <div class="text-xs text-gray-300 mt-1">
+                      Class: <strong>{{ slot.class_group.name }}</strong>
+                      {% if slot.lecturer %} • Lecturer: {{ slot.lecturer.user.get_full_name }}{% endif %}
+                      {% if slot.room %} • Room: {{ slot.room }}{% elif slot.class_group.classroom %} • Room: {{ slot.class_group.classroom }}{% endif %}
+                    </div>
+                  </div>
+                  <div class="text-xs font-mono px-2.5 py-1 rounded bg-emerald-600/30 border border-emerald-400/40 whitespace-nowrap">
+                    {{ slot.start_time|time:"H:i" }} – {{ slot.end_time|time:"H:i" }}
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="bg-white/5 border border-white/15 rounded-2xl p-10 text-center">
+      <h2 class="text-xl font-semibold text-white mb-2">No Timetable Available Yet</h2>
+      <p class="text-gray-300 text-sm">Your weekly class schedule will appear here once published by your institution.</p>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

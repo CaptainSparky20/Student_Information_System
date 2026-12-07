@@ -36,12 +36,36 @@
       </div>
     </div>
 
-    <!-- Live Date/Time and Profile -->
-    <div class="flex items-center space-x-6">
-      <div class="text-right">
+    <!-- Live Date/Time, Theme Toggle, Notifications, and Profile -->
+    <div class="flex items-center space-x-4 sm:space-x-6">
+      <div class="hidden sm:block text-right">
         <p class="text-white font-medium" id="current-date"></p>
         <p class="text-gray-300 text-sm" id="current-time"></p>
       </div>
+
+      <!-- Theme Toggle -->
+      <button id="theme-toggle-btn" type="button" onclick="toggleSiteTheme()"
+              title="Toggle dark/light contrast"
+              aria-label="Toggle theme"
+              class="p-2.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white transition focus:outline-none">
+        <span id="theme-icon-moon" class="block">{% include "lucide/moon.svg" %}</span>
+        <span id="theme-icon-sun" class="hidden">{% include "lucide/sun.svg" %}</span>
+      </button>
+
+      <!-- Notifications Bell -->
+      <a href="{% url 'notifications:list' %}"
+         title="Notifications"
+         aria-label="Notifications"
+         class="relative p-2.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
+        </svg>
+        {% if unread_notifications_count %}
+          <span class="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-red-600 text-white text-xs font-bold flex items-center justify-center shadow">
+            {{ unread_notifications_count }}
+          </span>
+        {% endif %}
+      </a>
 
       <!-- Profile Menu Wrapper -->
       <div class="relative z-[99999]">
@@ -68,31 +92,50 @@
         </button>
 
         <!-- Profile Dropdown -->
-<div id="profile-menu" class="hidden absolute right-0 top-14 w-56 rounded-2xl
-  bg-white dark:bg-gray-800
-  border border-gray-200 dark:border-gray-700
-  shadow-2xl ring-1 ring-black/20
-  overflow-hidden z-[999999] transform scale-95 opacity-0 transition-all duration-200 ease-out">
-  <a href="{% url 'dashboard:profile' %}" 
-     class="flex items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white transition">
-    {% include "lucide/user.svg" %}<span class="ml-2">My Profile</span>
-  </a>
-  <a href="{% url 'dashboard:profile_update' %}" 
-     class="flex items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white transition">
-    {% include "lucide/edit-3.svg" %}<span class="ml-2">Update Profile</span>
-  </a>
-  <a href="{% url 'password_change' %}" 
-     class="flex items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white transition">
-    {% include "lucide/key.svg" %}<span class="ml-2">Change Password</span>
-  </a>
-  <form action="{% url 'logout' %}" method="post">
-    {% csrf_token %}
-    <button type="submit" 
-            class="flex items-center w-full px-4 py-3 text-red-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition">
-      {% include "lucide/log-out.svg" %}<span class="ml-2">Logout</span>
-    </button>
-  </form>
-</div>
+        <div id="profile-menu" class="hidden absolute right-0 top-14 w-56 rounded-2xl
+          bg-white dark:bg-gray-800
+          border border-gray-200 dark:border-gray-700
+          shadow-2xl ring-1 ring-black/20
+          overflow-hidden z-[999999] transform scale-95 opacity-0 transition-all duration-200 ease-out">
+          <a href="{% url 'dashboard:profile' %}"
+             class="flex items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white transition">
+            {% include "lucide/user.svg" %}<span class="ml-2">My Profile</span>
+          </a>
+          <a href="{% url 'dashboard:profile_update' %}"
+             class="flex items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white transition">
+            {% include "lucide/edit-3.svg" %}<span class="ml-2">Update Profile</span>
+          </a>
+          <a href="{% url 'dashboard:announcements' %}"
+             class="flex items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white transition">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/>
+            </svg>
+            <span class="ml-2">Announcements</span>
+          </a>
+          <a href="{% url 'notifications:list' %}"
+             class="flex items-center justify-between px-4 py-3 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white transition">
+            <span class="flex items-center">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
+              </svg>
+              <span class="ml-2">Notifications</span>
+            </span>
+            {% if unread_notifications_count %}
+              <span class="px-2 py-0.5 rounded-full bg-red-600 text-white text-xs font-semibold">{{ unread_notifications_count }}</span>
+            {% endif %}
+          </a>
+          <a href="{% url 'password_change' %}"
+             class="flex items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white transition">
+            {% include "lucide/key.svg" %}<span class="ml-2">Change Password</span>
+          </a>
+          <form action="{% url 'logout' %}" method="post">
+            {% csrf_token %}
+            <button type="submit"
+                    class="flex items-center w-full px-4 py-3 text-red-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition">
+              {% include "lucide/log-out.svg" %}<span class="ml-2">Logout</span>
+            </button>
+          </form>
+        </div>
 
       </div>
     </div>
@@ -104,35 +147,53 @@
     const now = new Date();
     const date = now.toLocaleDateString(undefined, { year:'numeric', month:'long', day:'numeric' });
     const time = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: true });
-    document.getElementById('current-date').textContent = date;
-    document.getElementById('current-time').textContent = time;
+    const dateEl = document.getElementById('current-date');
+    const timeEl = document.getElementById('current-time');
+    if (dateEl) dateEl.textContent = date;
+    if (timeEl) timeEl.textContent = time;
   }
   updateDateTime();
   setInterval(updateDateTime, 1000);
 
-function toggleProfileMenu(e) {
-  e.stopPropagation();
-  const menu = document.getElementById('profile-menu');
-  if (menu.classList.contains('hidden')) {
-    menu.classList.remove('hidden');
-    requestAnimationFrame(() => {
-      menu.classList.remove('scale-95', 'opacity-0');
-      menu.classList.add('scale-100', 'opacity-100');
-    });
-  } else {
-    menu.classList.add('scale-95', 'opacity-0');
-    menu.classList.remove('scale-100', 'opacity-100');
-    setTimeout(() => menu.classList.add('hidden'), 200);
+  function applyTheme(isDark) {
+    document.documentElement.classList.toggle('dark', isDark);
+    document.body.classList.toggle('dark', isDark);
+    const moon = document.getElementById('theme-icon-moon');
+    const sun = document.getElementById('theme-icon-sun');
+    if (moon && sun) {
+      moon.classList.toggle('hidden', isDark);
+      sun.classList.toggle('hidden', !isDark);
+    }
   }
-}
+  function toggleSiteTheme() {
+    const nextDark = !document.documentElement.classList.contains('dark');
+    localStorage.setItem('theme', nextDark ? 'dark' : 'light');
+    applyTheme(nextDark);
+  }
+  applyTheme(localStorage.getItem('theme') === 'dark');
 
+  function toggleProfileMenu(e) {
+    e.stopPropagation();
+    const menu = document.getElementById('profile-menu');
+    if (menu.classList.contains('hidden')) {
+      menu.classList.remove('hidden');
+      requestAnimationFrame(() => {
+        menu.classList.remove('scale-95', 'opacity-0');
+        menu.classList.add('scale-100', 'opacity-100');
+      });
+    } else {
+      menu.classList.add('scale-95', 'opacity-0');
+      menu.classList.remove('scale-100', 'opacity-100');
+      setTimeout(() => menu.classList.add('hidden'), 200);
+    }
+  }
 
   document.addEventListener('click', (e) => {
     const menu = document.getElementById('profile-menu');
-    if (!menu.contains(e.target) && !document.getElementById('profile-btn').contains(e.target)) {
+    const btn = document.getElementById('profile-btn');
+    if (menu && btn && !menu.contains(e.target) && !btn.contains(e.target)) {
       menu.classList.add('hidden');
     }
-    
   });
 </script>
 {% block adminportal_content %}{% endblock %}

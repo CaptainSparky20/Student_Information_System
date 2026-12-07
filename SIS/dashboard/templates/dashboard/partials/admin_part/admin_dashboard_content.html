@@ -81,6 +81,57 @@
         <a href="{% url 'adminportal:fee_plan_create' %}" class="flex-1 bg-green-600 hover:bg-green-700 text-white py-2 px-4 rounded-lg text-center">New Plan</a>
       </div>
     </div>
+    <!-- Timetable Management -->
+    <div class="bg-white/10 dark:bg-white/5 backdrop-blur-md rounded-2xl p-6 border border-white/20 shadow-xl flex flex-col">
+      <h3 class="text-xl font-semibold text-white mb-2">Manage Timetable</h3>
+      <p class="text-gray-300 text-sm mb-4">Schedule weekly class slots, rooms, and assigned lecturers with overlap checks.</p>
+      <div class="flex gap-2">
+        <a href="{% url 'adminportal:timetable_list' %}" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded-lg text-center">View Schedule</a>
+        <a href="{% url 'adminportal:add_timetable_slot' %}" class="flex-1 bg-green-600 hover:bg-green-700 text-white py-2 px-4 rounded-lg text-center">Add Slot</a>
+      </div>
+    </div>
+    <!-- Announcements / Noticeboard -->
+    <div class="bg-white/10 dark:bg-white/5 backdrop-blur-md rounded-2xl p-6 border border-white/20 shadow-xl flex flex-col">
+      <h3 class="text-xl font-semibold text-white mb-2">Announcements</h3>
+      <p class="text-gray-300 text-sm mb-4">Publish campus-wide, role-targeted, or class-specific notices with alerts.</p>
+      <div class="flex gap-2">
+        <a href="{% url 'dashboard:announcements' %}" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded-lg text-center">Noticeboard</a>
+        <a href="{% url 'dashboard:announcement_create' %}" class="flex-1 bg-green-600 hover:bg-green-700 text-white py-2 px-4 rounded-lg text-center">Post Notice</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Latest Announcements -->
+  <div class="bg-white/10 dark:bg-white/5 backdrop-blur-md rounded-2xl p-6 border border-white/20 shadow-xl mb-10">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-xl font-semibold text-white">Latest Announcements</h2>
+      <a href="{% url 'dashboard:announcements' %}" class="text-sm text-blue-300 hover:text-blue-200 underline underline-offset-4">
+        View all
+      </a>
+    </div>
+    {% if recent_announcements %}
+      <div class="space-y-3">
+        {% for ann in recent_announcements %}
+          <div class="p-4 rounded-xl bg-white/5 border border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2 mb-1">
+                {% if ann.is_pinned %}
+                  <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-200">Pinned</span>
+                {% endif %}
+                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-600/30 text-blue-200">
+                  {% if ann.class_group %}{{ ann.class_group.name }}{% else %}{{ ann.get_audience_display }}{% endif %}
+                </span>
+              </div>
+              <h3 class="font-semibold text-white">{{ ann.title }}</h3>
+              <p class="text-gray-300 text-sm mt-0.5">{{ ann.body|truncatewords:24 }}</p>
+            </div>
+            <span class="text-xs text-gray-400 shrink-0">{{ ann.created_at|date:"M d, Y" }}</span>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="text-gray-400 text-sm">No announcements published yet.</p>
+    {% endif %}
   </div>
 
   <!-- Profile & System Status -->

@@ -16,10 +16,13 @@ urlpatterns = [
 
     # Student Dashboard Cards URLs
     path("class-overview/", views.class_overview, name="class_overview"),
-    path("attendance/",views.attendance_overview,name="attendance_overview"),
-    path("achievements/",views.achievements_list,name="achievements_list"),
-    path("disciplinary/",views.disciplinary_list,name="disciplinary_list"),
+    path("attendance/", views.attendance_overview, name="attendance_overview"),
+    path("achievements/", views.achievements_list, name="achievements_list"),
+    path("disciplinary/", views.disciplinary_list, name="disciplinary_list"),
+    path("fees/", views.fees_list, name="fees_list"),
+    path("grades/", views.grades_list, name="grades_list"),
+    path("timetable/", views.student_timetable, name="timetable"),
 
-# Class Group URLs
+    # Class Group URLs
     path("attendance/<int:class_group_id>/", views.attendance_detail, name="attendance_detail"),
 ]

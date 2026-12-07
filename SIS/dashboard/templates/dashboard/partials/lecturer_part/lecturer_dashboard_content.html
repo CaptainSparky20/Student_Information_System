@@ -59,16 +59,43 @@
   <!-- Actions Sidebar -->
   <div class="space-y-7">
     <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-7 border border-white/20 shadow-2xl flex flex-col gap-3">
-      <h3 class="text-lg font-bold text-white mb-3">Quick Actions</h3>
+      <h3 class="text-lg font-bold text-white mb-2">Quick Actions</h3>
       <a href="{% url 'lecturer:attendance_list' %}" class="flex items-center gap-3 p-3 bg-emerald-600/90 hover:bg-emerald-700 focus:ring-2 focus:ring-emerald-300 rounded-lg text-white font-semibold shadow transition-all">
-        <!-- svg here -->
         Take Attendance
       </a>
       <a href="{% url 'lecturer:attendance_history' %}" class="flex items-center gap-3 p-3 bg-blue-600/90 hover:bg-blue-700 focus:ring-2 focus:ring-blue-300 rounded-lg text-white font-semibold shadow transition-all">
-        <!-- svg here -->
         View Past Attendance
       </a>
+      <a href="{% url 'lecturer:timetable' %}" class="flex items-center gap-3 p-3 bg-indigo-600/90 hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-300 rounded-lg text-white font-semibold shadow transition-all">
+        My Timetable
+      </a>
+      <a href="{% url 'dashboard:announcements' %}" class="flex items-center gap-3 p-3 bg-amber-600/90 hover:bg-amber-700 focus:ring-2 focus:ring-amber-300 rounded-lg text-white font-semibold shadow transition-all">
+        Announcements
+      </a>
     </div>
+
+    {% if assigned_students %}
+    <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-7 border border-white/20 shadow-2xl">
+      <h3 class="text-lg font-bold text-white mb-3">Message a Student</h3>
+      <form method="post" action="{% url 'lecturer:send_message' %}" class="space-y-3">
+        {% csrf_token %}
+        <select name="student_email" required
+                class="w-full px-3 py-2 rounded-lg bg-gray-800/90 text-white border border-white/20 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
+          <option value="">Select student…</option>
+          {% for stu in assigned_students %}
+            <option value="{{ stu.email }}">{{ stu.full_name }} ({{ stu.email }})</option>
+          {% endfor %}
+        </select>
+        <textarea name="message" rows="3" required placeholder="Type a notification message…"
+                  class="w-full px-3 py-2 rounded-lg bg-white/10 text-white placeholder-gray-300 border border-white/20 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"></textarea>
+        <button type="submit"
+                class="w-full py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold shadow transition">
+          Send Notification
+        </button>
+      </form>
+    </div>
+    {% endif %}
+
     <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-7 border border-white/20 shadow-2xl">
       <h3 class="text-lg font-bold text-white mb-5">Account Status</h3>
       <div class="flex flex-col gap-2">
@@ -89,6 +116,40 @@
   </div>
 </div>
 
+<!-- Latest Announcements -->
+<div class="mt-10 bg-white/10 backdrop-blur-lg rounded-2xl p-6 border border-white/20 shadow-xl">
+  <div class="flex items-center justify-between mb-4">
+    <h2 class="text-xl font-bold text-white">Latest Announcements</h2>
+    <div class="flex items-center gap-4 text-sm">
+      <a href="{% url 'dashboard:announcement_create' %}" class="text-emerald-300 hover:text-emerald-200 font-semibold">+ Post Class Notice</a>
+      <a href="{% url 'dashboard:announcements' %}" class="text-blue-300 hover:text-blue-200 underline underline-offset-4">View all</a>
+    </div>
+  </div>
+  {% if recent_announcements %}
+    <div class="space-y-3">
+      {% for ann in recent_announcements %}
+        <div class="p-4 rounded-xl bg-white/5 border border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              {% if ann.is_pinned %}
+                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-200">Pinned</span>
+              {% endif %}
+              <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-600/30 text-blue-200">
+                {% if ann.class_group %}{{ ann.class_group.name }}{% else %}{{ ann.get_audience_display }}{% endif %}
+              </span>
+            </div>
+            <h3 class="font-semibold text-white">{{ ann.title }}</h3>
+            <p class="text-gray-300 text-sm mt-0.5">{{ ann.body|truncatewords:24 }}</p>
+          </div>
+          <span class="text-xs text-gray-400 shrink-0">{{ ann.created_at|date:"M d, Y" }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="text-gray-400 text-sm">No announcements yet.</p>
+  {% endif %}
+</div>
+
 <!-- Classes List -->
 <div class="mt-12">
   <h2 class="text-2xl font-bold text-white mb-6 tracking-tight">My Classes</h2>
@@ -107,9 +168,11 @@
           <span class="font-semibold">Year:</span> {{ item.classgroup.year }}
         </div>
         <div class="flex flex-wrap gap-2 mt-auto">
-          <a href="{% url 'lecturer:classgroup_student_list' item.classgroup.id %}" class="bg-white/10 hover:bg-blue-500 hover:text-white px-4 py-2 rounded-lg border border-blue-400 transition text-blue-400 font-semibold">View Students</a>
-          <a href="{% url 'lecturer:attendance_list' %}?classgroup={{ item.classgroup.id }}" class="bg-white/10 hover:bg-emerald-600 hover:text-white px-4 py-2 rounded-lg border border-emerald-400 transition text-emerald-400 font-semibold">Take Attendance</a>
-          <a href="{% url 'lecturer:attendance_history' %}?classgroup={{ item.classgroup.id }}" class="bg-white/10 hover:bg-amber-500 hover:text-white px-4 py-2 rounded-lg border border-amber-400 transition text-amber-400 font-semibold">View Attendance</a>
+          <a href="{% url 'lecturer:classgroup_student_list' item.classgroup.id %}" class="bg-white/10 hover:bg-blue-500 hover:text-white px-4 py-2 rounded-lg border border-blue-400 transition text-blue-400 font-semibold text-sm">View Students</a>
+          <a href="{% url 'lecturer:attendance_list' %}?classgroup={{ item.classgroup.id }}" class="bg-white/10 hover:bg-emerald-600 hover:text-white px-4 py-2 rounded-lg border border-emerald-400 transition text-emerald-400 font-semibold text-sm">Take Attendance</a>
+          <a href="{% url 'lecturer:classgroup_assessments' item.classgroup.id %}" class="bg-white/10 hover:bg-indigo-600 hover:text-white px-4 py-2 rounded-lg border border-indigo-400 transition text-indigo-300 font-semibold text-sm">Grades</a>
+          <a href="{% url 'lecturer:class_attendance' item.classgroup.id %}" class="bg-white/10 hover:bg-purple-600 hover:text-white px-4 py-2 rounded-lg border border-purple-400 transition text-purple-300 font-semibold text-sm">Summary</a>
+          <a href="{% url 'lecturer:attendance_history' %}?classgroup={{ item.classgroup.id }}" class="bg-white/10 hover:bg-amber-500 hover:text-white px-4 py-2 rounded-lg border border-amber-400 transition text-amber-400 font-semibold text-sm">History</a>
         </div>
       </div>
     {% empty %}

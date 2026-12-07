@@ -9,12 +9,18 @@
 <div class="max-w-7xl mx-auto mt-10 p-6 bg-white/10 rounded-2xl shadow-lg backdrop-blur border border-white/20">
 
   <!-- Header -->
-  <div class="flex items-center justify-between mb-6">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
     <h1 class="text-3xl font-bold text-white">Fee Plans</h1>
-    <a href="{% url 'adminportal:fee_plan_create' %}"
-       class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition">
-      + New Plan
-    </a>
+    <div class="flex gap-2">
+      <a href="{% url 'adminportal:fee_plan_create' %}"
+         class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition">
+        + New Plan
+      </a>
+      <a href="{% url 'adminportal:export_fee_plans' %}{% if q or status %}?q={{ q|urlencode }}&status={{ status|urlencode }}{% endif %}"
+         class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg font-medium transition">
+        Export CSV
+      </a>
+    </div>
   </div>
 
   <!-- Filters -->
@@ -122,10 +128,14 @@
               {{ p.get_status_display }}
             </span>
           </td>
-          <td class="p-4 flex gap-2">
+          <td class="p-4 flex flex-wrap gap-2">
             <a href="{% url 'adminportal:fee_plan_detail' p.id %}"
                class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-xs font-semibold">
               View
+            </a>
+            <a href="{% url 'adminportal:fee_plan_edit' p.id %}"
+               class="bg-yellow-600 hover:bg-yellow-700 text-white px-3 py-1 rounded text-xs font-semibold">
+              Edit
             </a>
             <form method="post" action="{% url 'adminportal:fee_plan_generate_installments' p.id %}" class="inline">
               {% csrf_token %}

@@ -1,0 +1,43 @@
+{% extends 'lecturer/base_lecturer.html' %}
+{% load widget_tweaks %}
+
+{% block title %}Edit Disciplinary Action{% endblock %}
+
+{% block content_inner %}
+<div class="max-w-2xl mx-auto mt-12 bg-white/10 rounded-2xl p-8 border border-white/20 shadow-xl text-white">
+  <div class="flex items-center justify-between mb-6">
+    <h1 class="text-2xl font-bold text-red-300">Edit Disciplinary Action</h1>
+    <a href="{% url 'lecturer:student_disciplinary_actions' student.id %}"
+       class="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-sm text-white transition">
+      Back
+    </a>
+  </div>
+  <p class="text-gray-300 text-sm mb-6">
+    Student: <strong class="text-white">{{ student.user.get_full_name }}</strong>
+  </p>
+
+  <form method="post" class="space-y-6">
+    {% csrf_token %}
+    {% for field in form.visible_fields %}
+      <div>
+        <label for="{{ field.id_for_label }}" class="block text-white font-semibold mb-2">
+          {{ field.label }}{% if field.field.required %}<span class="text-red-400">*</span>{% endif %}
+        </label>
+        {{ field|add_class:"w-full px-4 py-3 rounded-lg bg-white/5 border border-white/20 text-white placeholder-gray-400 focus:ring-2 focus:ring-red-500" }}
+        {% for error in field.errors %}
+          <p class="text-xs text-red-400 mt-1">{{ error }}</p>
+        {% endfor %}
+      </div>
+    {% endfor %}
+    <div class="flex gap-3 pt-2">
+      <button type="submit" class="flex-1 py-3 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow transition">
+        Save Changes
+      </button>
+      <a href="{% url 'lecturer:student_disciplinary_actions' student.id %}"
+         class="px-6 py-3 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-center transition">
+        Cancel
+      </a>
+    </div>
+  </form>
+</div>
+{% endblock %}

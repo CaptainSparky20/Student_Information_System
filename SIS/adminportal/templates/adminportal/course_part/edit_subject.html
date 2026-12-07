@@ -1,0 +1,45 @@
+{% extends 'adminportal/base_adminportal.html' %}
+{% load widget_tweaks %}
+
+{% block title %}Edit Subject{% endblock %}
+
+{% block content_inner %}
+<div class="max-w-xl mx-auto mt-10 p-6 bg-white/10 rounded-2xl border border-white/20 text-white">
+  <h1 class="text-2xl font-bold mb-4">Edit Subject: {{ subject.name }}</h1>
+  <form method="post" class="space-y-4">
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+      <div class="rounded-lg bg-red-600/80 text-white p-3 text-sm">
+        {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+      </div>
+    {% endif %}
+    {% for field in form %}
+      <div>
+        <label for="{{ field.id_for_label }}" class="block font-semibold mb-2">
+          {{ field.label }}{% if field.field.required %}<span class="text-red-400">*</span>{% endif %}
+        </label>
+        {% if field.name == 'course' %}
+          {{ field }}
+        {% else %}
+          {{ field|add_class:"w-full p-3 rounded-lg bg-white/5 border border-white/20 text-white placeholder-gray-400" }}
+        {% endif %}
+        {% if field.help_text %}
+          <p class="text-xs text-gray-400">{{ field.help_text }}</p>
+        {% endif %}
+        {% for error in field.errors %}
+          <p class="text-sm text-red-400">{{ error }}</p>
+        {% endfor %}
+      </div>
+    {% endfor %}
+    <div class="flex gap-3 pt-2">
+      <button type="submit" class="flex-1 bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded-lg text-white font-semibold transition">
+        Save Changes
+      </button>
+      <a href="{% url 'adminportal:edit_course' subject.course.pk %}"
+         class="px-5 py-2 border border-white/20 rounded-lg text-white hover:bg-white/10 transition text-center">
+        Cancel
+      </a>
+    </div>
+  </form>
+</div>
+{% endblock %}

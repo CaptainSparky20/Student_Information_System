@@ -326,3 +326,289 @@ class AdminPortalTests(TestCase):
             self.assertEqual(resp.status_code, 200, f"Expected 200 for {name}")
             self.assertIn("page_obj", resp.context)
 
+    def test_lecturer_filter_bar_and_student_detail_fee_plans_and_emergency(self):
+        self.client.force_login(self.admin_user)
+        lec_resp = self.client.get(
+            reverse("adminportal:lecturer_list"),
+            {"q": "Siti", "department": self.dept.id},
+        )
+        self.assertEqual(lec_resp.status_code, 200)
+        self.assertContains(lec_resp, 'name="department"')
+        self.assertContains(lec_resp, "Dr Siti")
+
+        self.student_profile.emergency_name = "Ibu Ahmad"
+        self.student_profile.emergency_relation = "Mother"
+        self.student_profile.emergency_phone = "019-9990000"
+        self.student_profile.save()
+        plan = StudentFeePlan.objects.create(
+            student=self.student_profile,
+            description="Registration Fee",
+            total_amount=Decimal("250.00"),
+            months=1,
+            start_date=date(2026, 2, 1),
+            status=StudentFeePlan.Status.ACTIVE,
+        )
+
+        detail_resp = self.client.get(reverse("adminportal:student_detail", args=[self.student_user.pk]))
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(detail_resp, "Ibu Ahmad")
+        self.assertContains(detail_resp, "Registration Fee")
+        self.assertContains(detail_resp, reverse("adminportal:fee_plan_detail", args=[plan.id]))
+        self.assertContains(detail_resp, "No parent/guardian linked.")
+
+    def test_lecturer_edit_assign_subjects_and_toggle_active(self):
+        from core.models import Subject
+
+        self.client.force_login(self.admin_user)
+        lec = Lecturer.objects.get(user=self.lecturer_user)
+        subj = Subject.objects.create(course=self.course, name="Databases", code="CS202")
+
+        edit_url = reverse("adminportal:edit_lecturer", args=[lec.pk])
+        self.assertEqual(self.client.get(edit_url).status_code, 200)
+
+        post_resp = self.client.post(edit_url, {
+            "full_name": "Dr Siti Updated",
+            "short_name": "Siti",
+            "email": self.lecturer_user.email,
+            "department": self.dept.id,
+            "phone_number": "012-7778888",
+            "address": "Putrajaya",
+            "is_active": "on",
+            "subjects": [subj.id],
+        })
+        self.assertRedirects(post_resp, reverse("adminportal:lecturer_list"))
+        self.lecturer_user.refresh_from_db()
+        self.assertEqual(self.lecturer_user.full_name, "Dr Siti Updated")
+        self.assertIn(subj, lec.subjects.all())
+
+        # Toggle active requires POST
+        toggle_url = reverse("adminportal:toggle_lecturer_active", args=[lec.pk])
+        self.assertEqual(self.client.get(toggle_url).status_code, 405)
+        self.assertRedirects(self.client.post(toggle_url), reverse("adminportal:lecturer_list"))
+        self.lecturer_user.refresh_from_db()
+        self.assertFalse(self.lecturer_user.is_active)
+
+    def test_student_unenroll_and_toggle_active(self):
+        self.client.force_login(self.admin_user)
+        enr = Enrollment.objects.get(student=self.student_profile, class_group=self.classgroup)
+
+        unenroll_url = reverse("adminportal:unenroll_student", args=[self.student_user.pk, enr.id])
+        self.assertEqual(self.client.get(unenroll_url).status_code, 405)
+        self.assertRedirects(
+            self.client.post(unenroll_url),
+            reverse("adminportal:student_detail", args=[self.student_user.pk]),
+        )
+        self.assertFalse(Enrollment.objects.filter(pk=enr.id).exists())
+
+        toggle_url = reverse("adminportal:toggle_student_active", args=[self.student_user.pk])
+        self.assertEqual(self.client.get(toggle_url).status_code, 405)
+        self.assertRedirects(
+            self.client.post(toggle_url),
+            reverse("adminportal:student_detail", args=[self.student_user.pk]),
+        )
+        self.student_user.refresh_from_db()
+        self.assertFalse(self.student_user.is_active)
+
+    def test_staff_crud_enforces_superuser_and_prevents_self_deactivate(self):
+        staff = CustomUser.objects.create_user(
+            email="staff2@example.com",
+            password="Staff2Pass!2026",
+            identity_card_number="800202-14-0009",
+            full_name="Regular Admin",
+            short_name="RegAdmin",
+            role=CustomUser.Role.ADMIN,
+            department=self.dept,
+        )
+        # Non-superuser admin cannot edit or toggle staff
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(reverse("adminportal:edit_staff", args=[staff.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse("adminportal:toggle_staff_active", args=[self.admin_user.pk])).status_code, 403)
+
+        # Superuser can edit & toggle other staff, but cannot deactivate themselves
+        self.client.force_login(self.admin_user)
+        edit_url = reverse("adminportal:edit_staff", args=[staff.pk])
+        self.assertEqual(self.client.get(edit_url).status_code, 200)
+        resp = self.client.post(edit_url, {
+            "full_name": "Regular Admin Updated",
+            "short_name": "RegAdmin",
+            "email": staff.email,
+            "department": self.dept.id,
+            "phone_number": "011-0001111",
+        })
+        self.assertRedirects(resp, reverse("adminportal:staff_list"))
+        staff.refresh_from_db()
+        self.assertEqual(staff.full_name, "Regular Admin Updated")
+
+        self.assertRedirects(
+            self.client.post(reverse("adminportal:toggle_staff_active", args=[staff.pk])),
+            reverse("adminportal:staff_list"),
+        )
+        staff.refresh_from_db()
+        self.assertFalse(staff.is_active)
+
+        # Self-deactivation blocked
+        self.client.post(reverse("adminportal:toggle_staff_active", args=[self.admin_user.pk]))
+        self.admin_user.refresh_from_db()
+        self.assertTrue(self.admin_user.is_active)
+
+    def test_department_course_classgroup_subject_and_fee_plan_crud(self):
+        import csv
+        import io
+        from core.models import Subject
+
+        self.client.force_login(self.admin_user)
+
+        # Department edit & delete
+        dept2 = Department.objects.create(name="Arts")
+        edit_dept_url = reverse("adminportal:edit_department", args=[dept2.pk])
+        self.assertEqual(self.client.get(edit_dept_url).status_code, 200)
+        self.assertRedirects(self.client.post(edit_dept_url, {"name": "Fine Arts"}), reverse("adminportal:department_list"))
+        dept2.refresh_from_db()
+        self.assertEqual(dept2.name, "Fine Arts")
+
+        del_dept_url = reverse("adminportal:delete_department", args=[dept2.pk])
+        self.assertEqual(self.client.get(del_dept_url).status_code, 405)
+        self.assertRedirects(self.client.post(del_dept_url), reverse("adminportal:department_list"))
+        self.assertFalse(Department.objects.filter(pk=dept2.pk).exists())
+
+        # Subject edit & delete
+        subj = Subject.objects.create(course=self.course, name="Intro", code="CS100")
+        edit_subj_url = reverse("adminportal:edit_subject", args=[subj.pk])
+        self.assertEqual(self.client.get(edit_subj_url).status_code, 200)
+        self.assertRedirects(
+            self.client.post(edit_subj_url, {"name": "Intro Updated", "code": "CS100", "course": self.course.id, "description": "Core"}),
+            reverse("adminportal:edit_course", args=[self.course.pk]),
+        )
+        subj.refresh_from_db()
+        self.assertEqual(subj.name, "Intro Updated")
+
+        del_subj_url = reverse("adminportal:delete_subject", args=[subj.pk])
+        self.assertEqual(self.client.get(del_subj_url).status_code, 405)
+        self.assertRedirects(self.client.post(del_subj_url), reverse("adminportal:edit_course", args=[self.course.pk]))
+        self.assertFalse(Subject.objects.filter(pk=subj.pk).exists())
+
+        # ClassGroup delete & Course delete
+        course2 = Course.objects.create(name="Temp Course", code="TMP1", department=self.dept)
+        cg2 = ClassGroup.objects.create(name="TMP-1A", department=self.dept, course=course2, year=2026)
+        del_cg_url = reverse("adminportal:delete_classgroup", args=[cg2.pk])
+        self.assertEqual(self.client.get(del_cg_url).status_code, 405)
+        self.assertRedirects(self.client.post(del_cg_url), reverse("adminportal:edit_course", args=[course2.pk]))
+        self.assertFalse(ClassGroup.objects.filter(pk=cg2.pk).exists())
+
+        del_course_url = reverse("adminportal:delete_course", args=[course2.pk])
+        self.assertEqual(self.client.get(del_course_url).status_code, 405)
+        self.assertRedirects(self.client.post(del_course_url), reverse("adminportal:course_list"))
+        self.assertFalse(Course.objects.filter(pk=course2.pk).exists())
+
+        # Fee plan edit, CSV export, and delete
+        plan = StudentFeePlan.objects.create(
+            student=self.student_profile,
+            description="=TuitionPlan",
+            total_amount=Decimal("600.00"),
+            months=3,
+            start_date=date(2026, 1, 1),
+            status=StudentFeePlan.Status.DRAFT,
+        )
+        plan.ensure_installments()
+        edit_plan_url = reverse("adminportal:fee_plan_edit", args=[plan.id])
+        self.assertEqual(self.client.get(edit_plan_url).status_code, 200)
+        self.assertRedirects(
+            self.client.post(edit_plan_url, {
+                "description": "=TuitionPlanUpdated",
+                "total_amount": "900.00",
+                "months": "3",
+                "start_date": "2026-01-01",
+                "status": StudentFeePlan.Status.ACTIVE,
+            }),
+            reverse("adminportal:fee_plan_detail", args=[plan.id]),
+        )
+        plan.refresh_from_db()
+        self.assertEqual(plan.status, StudentFeePlan.Status.ACTIVE)
+
+        csv_resp = self.client.get(reverse("adminportal:export_fee_plans"), {"status": "active"})
+        self.assertEqual(csv_resp.status_code, 200)
+        rows = list(csv.reader(io.StringIO(csv_resp.content.decode("utf-8"))))
+        self.assertEqual(rows[1][2], "'=TuitionPlanUpdated")
+
+        del_plan_url = reverse("adminportal:fee_plan_delete", args=[plan.id])
+        self.assertEqual(self.client.get(del_plan_url).status_code, 405)
+        self.assertRedirects(self.client.post(del_plan_url), reverse("adminportal:fee_plan_list"))
+        self.assertFalse(StudentFeePlan.objects.filter(pk=plan.id).exists())
+
+    def test_timetable_crud_filtering_overlap_and_role_guards(self):
+        from core.models import Subject, TimetableSlot
+
+        subj = Subject.objects.create(course=self.course, name="Operating Systems", code="CS301")
+        lec = Lecturer.objects.get(user=self.lecturer_user)
+        list_url = reverse("adminportal:timetable_list")
+        add_url = reverse("adminportal:add_timetable_slot")
+
+        # Non-admin roles blocked with 403
+        for non_admin in (self.student_user, self.lecturer_user):
+            self.client.force_login(non_admin)
+            self.assertEqual(self.client.get(list_url).status_code, 403)
+            self.assertEqual(self.client.get(add_url).status_code, 403)
+
+        self.client.force_login(self.admin_user)
+        self.assertEqual(self.client.get(add_url).status_code, 200)
+
+        # Create slot
+        create_resp = self.client.post(add_url, {
+            "class_group": self.classgroup.id,
+            "subject": subj.id,
+            "lecturer": lec.id,
+            "day_of_week": TimetableSlot.DayOfWeek.TUESDAY,
+            "start_time": "09:00",
+            "end_time": "11:00",
+            "room": "Lab 3",
+        })
+        self.assertRedirects(create_resp, list_url)
+        slot = TimetableSlot.objects.get(class_group=self.classgroup, subject=subj)
+        self.assertEqual(slot.room, "Lab 3")
+
+        # Overlapping slot rejected with 200 & error
+        overlap_resp = self.client.post(add_url, {
+            "class_group": self.classgroup.id,
+            "subject": subj.id,
+            "lecturer": lec.id,
+            "day_of_week": TimetableSlot.DayOfWeek.TUESDAY,
+            "start_time": "10:00",
+            "end_time": "12:00",
+            "room": "Lab 4",
+        })
+        self.assertEqual(overlap_resp.status_code, 200)
+        self.assertContains(overlap_resp, "overlaps")
+        self.assertEqual(TimetableSlot.objects.count(), 1)
+
+        # Filtering & malformed query params
+        filtered = self.client.get(list_url, {"classgroup": self.classgroup.id, "day": TimetableSlot.DayOfWeek.TUESDAY})
+        self.assertEqual(filtered.status_code, 200)
+        self.assertIn("page_obj", filtered.context)
+        self.assertContains(filtered, "CS301")
+        self.assertContains(filtered, "Lab 3")
+
+        bad_filter = self.client.get(list_url, {"classgroup": "bad", "day": "99"})
+        self.assertEqual(bad_filter.status_code, 200)
+
+        # Edit slot
+        edit_url = reverse("adminportal:edit_timetable_slot", args=[slot.id])
+        self.assertEqual(self.client.get(edit_url).status_code, 200)
+        edit_resp = self.client.post(edit_url, {
+            "class_group": self.classgroup.id,
+            "subject": subj.id,
+            "lecturer": lec.id,
+            "day_of_week": TimetableSlot.DayOfWeek.WEDNESDAY,
+            "start_time": "14:00",
+            "end_time": "16:00",
+            "room": "Room A-101",
+        })
+        self.assertRedirects(edit_resp, list_url)
+        slot.refresh_from_db()
+        self.assertEqual(slot.day_of_week, TimetableSlot.DayOfWeek.WEDNESDAY)
+        self.assertEqual(slot.room, "Room A-101")
+
+        # Delete slot requires POST
+        del_url = reverse("adminportal:delete_timetable_slot", args=[slot.id])
+        self.assertEqual(self.client.get(del_url).status_code, 405)
+        self.assertRedirects(self.client.post(del_url), list_url)
+        self.assertFalse(TimetableSlot.objects.filter(pk=slot.id).exists())

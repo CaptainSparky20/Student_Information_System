@@ -45,17 +45,38 @@
   </form>
 
   <!-- Achievements List -->
-  <div class="bg-white/10 rounded-xl p-6 border border-white/20">
-    <h3 class="text-lg font-semibold text-white mb-4">Existing Achievements</h3>
+  <div class="bg-white/10 rounded-xl p-6 border border-white/20 text-white">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-lg font-semibold text-white">Existing Achievements</h3>
+      <a href="{% url 'lecturer:student_full_details' student.id %}" class="text-sm text-blue-300 hover:underline">
+        Back to Student Details
+      </a>
+    </div>
     {% if achievements %}
-      <ul class="space-y-2">
+      <ul class="space-y-3">
         {% for achievement in achievements %}
-          <li>
-            <span class="font-semibold">{{ achievement.title }}</span>
-            <span class="ml-2 text-gray-300">({{ achievement.date_awarded|date:"Y-m-d" }})</span>
-            {% if achievement.description %}
-              <div class="ml-2 text-gray-400">{{ achievement.description }}</div>
-            {% endif %}
+          <li class="p-4 rounded-lg bg-white/5 border border-white/10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div>
+              <span class="font-semibold text-white">{{ achievement.title }}</span>
+              <span class="ml-2 text-xs text-gray-300">({{ achievement.date_awarded|date:"Y-m-d" }})</span>
+              {% if achievement.description %}
+                <div class="mt-1 text-sm text-gray-300">{{ achievement.description }}</div>
+              {% endif %}
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <a href="{% url 'lecturer:edit_student_achievement' student.id achievement.id %}"
+                 class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">
+                Edit
+              </a>
+              <form method="post" action="{% url 'lecturer:delete_student_achievement' student.id achievement.id %}">
+                {% csrf_token %}
+                <button type="submit"
+                        onclick="return confirm('Delete this achievement?');"
+                        class="px-3 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition">
+                  Delete
+                </button>
+              </form>
+            </div>
           </li>
         {% endfor %}
       </ul>

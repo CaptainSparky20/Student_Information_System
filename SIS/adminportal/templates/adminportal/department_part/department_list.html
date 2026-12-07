@@ -16,7 +16,8 @@
         <tr>
           <th class="p-4">#</th>
           <th class="p-4">Department Name</th>
-          <th class="p-4">Description</th>
+          <th class="p-4">Courses</th>
+          <th class="p-4">Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -24,11 +25,27 @@
         <tr class="border-t border-white/10 hover:bg-white/5 transition">
           <td class="p-4">{{ page_obj.start_index|add:forloop.counter0 }}</td>
           <td class="p-4 font-medium">{{ department.name }}</td>
-          <td class="p-4">{{ department.description|default:"-" }}</td>
+          <td class="p-4">{{ department.course_count|default:0 }}</td>
+          <td class="p-4">
+            <div class="flex items-center gap-2">
+              <a href="{% url 'adminportal:edit_department' department.pk %}"
+                 class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">
+                Edit
+              </a>
+              <form method="post" action="{% url 'adminportal:delete_department' department.pk %}">
+                {% csrf_token %}
+                <button type="submit"
+                        onclick="return confirm('Delete department {{ department.name|escapejs }}? Related courses and class groups will also be removed.');"
+                        class="px-3 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition">
+                  Delete
+                </button>
+              </form>
+            </div>
+          </td>
         </tr>
         {% empty %}
         <tr>
-          <td colspan="3" class="p-4 text-center text-gray-400">No departments found.</td>
+          <td colspan="4" class="p-4 text-center text-gray-400">No departments found.</td>
         </tr>
         {% endfor %}
       </tbody>

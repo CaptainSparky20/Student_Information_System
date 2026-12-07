@@ -57,3 +57,19 @@ class NotificationsTests(TestCase):
         self.assertEqual(resp_p2.status_code, 200)
         self.assertEqual(len(resp_p2.context["page_obj"]), 3)
 
+    def test_mark_all_as_read_and_topbar_unread_badge(self):
+        Notification.objects.create(recipient=self.user1, message="Second unread")
+        self.client.force_login(self.user1)
+
+        dash = self.client.get(reverse("dashboard:main_dashboard"))
+        self.assertEqual(dash.context["unread_notifications_count"], 2)
+        self.assertContains(dash, reverse("notifications:list"))
+
+        mark_all_url = reverse("notifications:mark_all_as_read")
+        self.assertEqual(self.client.get(mark_all_url).status_code, 405)
+
+        resp = self.client.post(mark_all_url)
+        self.assertRedirects(resp, reverse("notifications:list"))
+        self.assertEqual(Notification.objects.filter(recipient=self.user1, is_read=False).count(), 0)
+
+

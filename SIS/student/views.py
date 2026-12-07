@@ -1,5 +1,6 @@
 import calendar
 from collections import OrderedDict, defaultdict
+from decimal import Decimal
 
 from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404, render
@@ -12,9 +13,12 @@ from core.models import (
     ClassGroup,
     DisciplinaryAction,
     Enrollment,
+    Grade,
     Lecturer,
     Student,
     StudentAchievement,
+    StudentFeePlan,
+    TimetableSlot,
 )
 
 
@@ -256,4 +260,96 @@ def subjects_list(request):
         "class_group": class_group,
         "subjects": subjects,
         "subj_to_lects": subj_to_lects,
+    })
+
+
+@role_required(CustomUser.Role.STUDENT)
+def fees_list(request):
+    student = get_object_or_404(Student.objects.select_related("user"), user=request.user)
+    plans = (
+        StudentFeePlan.objects
+        .filter(student=student)
+        .prefetch_related("installments")
+        .order_by("-created_at", "-id")
+    )
+
+    fee_plans = []
+    overall_due = Decimal("0.00")
+    overall_paid = Decimal("0.00")
+
+    for plan in plans:
+        installments = list(plan.installments.all())
+        if installments:
+            total_due = sum((i.amount for i in installments), Decimal("0.00"))
+            total_paid = sum((i.amount for i in installments if i.is_paid), Decimal("0.00"))
+        else:
+            total_due = plan.total_amount
+            total_paid = Decimal("0.00")
+        balance = total_due - total_paid
+
+        if plan.status != StudentFeePlan.Status.CANCELLED:
+            overall_due += total_due
+            overall_paid += total_paid
+
+        fee_plans.append({
+            "plan": plan,
+            "installments": installments,
+            "total_due": total_due,
+            "total_paid": total_paid,
+            "balance": balance,
+        })
+
+    return render(request, "student/fees.html", {
+        "student": student,
+        "fee_plans": fee_plans,
+        "overall_due": overall_due,
+        "overall_paid": overall_paid,
+        "overall_balance": overall_due - overall_paid,
+        "today": timezone.localdate(),
+    })
+
+
+@role_required(CustomUser.Role.STUDENT)
+def grades_list(request):
+    student = get_object_or_404(Student.objects.select_related("user"), user=request.user)
+    grades = list(
+        Grade.objects
+        .filter(student=student)
+        .select_related("assessment__subject", "assessment__class_group__course")
+        .order_by("-assessment__date", "-id")
+    )
+    transcript = Grade.summarize_transcript(grades)
+    return render(request, "student/grades.html", {
+        "student": student,
+        "grades": grades,
+        "subject_summaries": transcript["subjects"],
+        "gpa": transcript["gpa"],
+        "overall_average": transcript["overall_average"],
+    })
+
+
+@role_required(CustomUser.Role.STUDENT)
+def student_timetable(request):
+    student = get_object_or_404(Student.objects.select_related("user"), user=request.user)
+    classgroup_ids = list(
+        Enrollment.objects.filter(student=student).values_list("class_group_id", flat=True)
+    )
+    slots = (
+        TimetableSlot.objects
+        .filter(class_group_id__in=classgroup_ids)
+        .select_related("class_group__course", "subject", "lecturer__user")
+        .order_by("day_of_week", "start_time", "id")
+    )
+    slots_by_day = defaultdict(list)
+    for slot in slots:
+        slots_by_day[slot.day_of_week].append(slot)
+
+    schedule = [
+        {"day_value": val, "day_name": label, "slots": slots_by_day.get(val, [])}
+        for val, label in TimetableSlot.DayOfWeek.choices
+    ]
+    return render(request, "student/timetable.html", {
+        "student": student,
+        "schedule": schedule,
+        "has_slots": any(slots_by_day.values()),
     })

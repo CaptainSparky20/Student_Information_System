@@ -1,26 +1,46 @@
 {% extends 'lecturer/base_lecturer.html' %}
-{% block title %}{{ student.get_full_name }} - Disciplinary Actions{% endblock %}
+{% block title %}{{ student.user.get_full_name }} - Disciplinary Actions{% endblock %}
 
 {% block content_inner %}
 <div class="max-w-2xl mx-auto bg-white/10 backdrop-blur-md rounded-2xl shadow-lg p-8 border border-white/20 mt-12">
-  <div class="flex items-center mb-6">
-    <a href="{% url 'lecturer:student_full_details' student.user.id %}" class="text-purple-400 hover:text-purple-200 transition font-medium flex items-center gap-1">
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+    <a href="{% url 'lecturer:student_full_details' student.id %}" class="text-purple-300 hover:text-purple-200 transition font-medium flex items-center gap-1">
       <svg class="w-5 h-5 inline mr-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
       </svg>
       Back to Student Details
     </a>
+    <a href="{% url 'lecturer:take_disciplinary_action' student.id %}"
+       class="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition shadow">
+      + Record Action
+    </a>
   </div>
 
-  <h1 class="text-2xl font-bold text-white mb-6">{{ student.get_full_name }} - Disciplinary Actions</h1>
+  <h1 class="text-2xl font-bold text-white mb-6">{{ student.user.get_full_name }} — Disciplinary Actions</h1>
 
   {% if disciplinary_actions %}
     <ul class="space-y-4">
       {% for action in disciplinary_actions %}
         <li class="bg-white/10 rounded-lg p-4 border border-white/10 shadow-sm">
-          <div class="flex justify-between items-center mb-1">
-            <span class="font-semibold text-red-400">{{ action.action }}</span>
-            <span class="text-xs text-gray-400">{{ action.date|date:"M d, Y" }}</span>
+          <div class="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-2 mb-1">
+            <div>
+              <span class="font-semibold text-red-400">{{ action.action }}</span>
+              <span class="ml-2 text-xs text-gray-400">{{ action.date|date:"M d, Y" }}</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <a href="{% url 'lecturer:edit_disciplinary_action' student.id action.id %}"
+                 class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">
+                Edit
+              </a>
+              <form method="post" action="{% url 'lecturer:delete_disciplinary_action' student.id action.id %}">
+                {% csrf_token %}
+                <button type="submit"
+                        onclick="return confirm('Delete this disciplinary action?');"
+                        class="px-3 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition">
+                  Delete
+                </button>
+              </form>
+            </div>
           </div>
           {% if action.description %}
             <p class="text-gray-200 text-sm mt-2">{{ action.description }}</p>

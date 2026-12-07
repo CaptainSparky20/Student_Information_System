@@ -3,7 +3,7 @@ from django.contrib.auth.password_validation import validate_password
 from accounts.models import CustomUser
 from core.models import (
     Department, Student, Course, ClassGroup, Lecturer, Subject,
-    StudentFeePlan, StudentFeeInstallment
+    StudentFeePlan, StudentFeeInstallment, TimetableSlot,
 )
 
 # A single place to control select styling (white bg + black text)
@@ -144,6 +144,51 @@ class StudentProfileUpdateForm(forms.ModelForm):
             'emergency_name': forms.TextInput(attrs={'class': 'form-input'}),
             'emergency_relation': forms.TextInput(attrs={'class': 'form-input'}),
             'emergency_phone': forms.TextInput(attrs={'class': 'form-input'}),
+        }
+
+
+# ---------- LECTURER UPDATE & SUBJECTS FORMS ----------
+class LecturerUpdateForm(forms.ModelForm):
+    class Meta:
+        model = CustomUser
+        fields = ['full_name', 'short_name', 'email', 'department', 'phone_number', 'address', 'profile_picture', 'is_active']
+        widgets = {
+            'full_name': forms.TextInput(attrs={'class': 'form-input'}),
+            'short_name': forms.TextInput(attrs={'class': 'form-input'}),
+            'email': forms.EmailInput(attrs={'class': 'form-input'}),
+            'department': forms.Select(attrs=SELECT_WHITE_ATTRS),
+            'phone_number': forms.TextInput(attrs={'class': 'form-input'}),
+            'address': forms.Textarea(attrs={'class': 'form-textarea', 'rows': 2}),
+            'profile_picture': forms.FileInput(attrs={'accept': 'image/*'}),
+        }
+
+
+class LecturerSubjectsForm(forms.ModelForm):
+    subjects = forms.ModelMultipleChoiceField(
+        queryset=Subject.objects.select_related('course').order_by('course__code', 'code'),
+        widget=forms.CheckboxSelectMultiple,
+        required=False,
+        label="Assigned Subjects",
+    )
+
+    class Meta:
+        model = Lecturer
+        fields = ['subjects']
+
+
+# ---------- STAFF UPDATE FORM ----------
+class StaffUpdateForm(forms.ModelForm):
+    class Meta:
+        model = CustomUser
+        fields = ['full_name', 'short_name', 'email', 'department', 'phone_number', 'address', 'profile_picture']
+        widgets = {
+            'full_name': forms.TextInput(attrs={'class': 'form-input'}),
+            'short_name': forms.TextInput(attrs={'class': 'form-input'}),
+            'email': forms.EmailInput(attrs={'class': 'form-input'}),
+            'department': forms.Select(attrs=SELECT_WHITE_ATTRS),
+            'phone_number': forms.TextInput(attrs={'class': 'form-input'}),
+            'address': forms.Textarea(attrs={'class': 'form-textarea', 'rows': 2}),
+            'profile_picture': forms.FileInput(attrs={'accept': 'image/*'}),
         }
 
 
@@ -487,3 +532,26 @@ class InstallmentUpdateForm(forms.ModelForm):
         widgets = {
             "paid_date": forms.DateInput(attrs={"type": "date", "class": "w-full border border-gray-300 rounded px-4 py-2"}),
         }
+
+
+# ---------- TIMETABLE SLOT FORM ----------
+class TimetableSlotForm(forms.ModelForm):
+    class Meta:
+        model = TimetableSlot
+        fields = ["class_group", "subject", "lecturer", "day_of_week", "start_time", "end_time", "room"]
+        widgets = {
+            "class_group": forms.Select(attrs=SELECT_WHITE_ATTRS),
+            "subject": forms.Select(attrs=SELECT_WHITE_ATTRS),
+            "lecturer": forms.Select(attrs=SELECT_WHITE_ATTRS),
+            "day_of_week": forms.Select(attrs=SELECT_WHITE_ATTRS),
+            "start_time": forms.TimeInput(attrs={"type": "time", "class": "w-full border border-gray-300 rounded px-4 py-2 bg-white text-black"}),
+            "end_time": forms.TimeInput(attrs={"type": "time", "class": "w-full border border-gray-300 rounded px-4 py-2 bg-white text-black"}),
+            "room": forms.TextInput(attrs={"placeholder": "e.g. Lab 2, Room B-204"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["class_group"].queryset = ClassGroup.objects.select_related("course").order_by("course__code", "name")
+        self.fields["subject"].queryset = Subject.objects.select_related("course").order_by("course__code", "code")
+        self.fields["lecturer"].queryset = Lecturer.objects.select_related("user").order_by("user__full_name")
+        self.fields["lecturer"].required = False

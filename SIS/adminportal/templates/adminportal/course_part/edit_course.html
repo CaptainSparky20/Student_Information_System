@@ -72,10 +72,17 @@
               {% endfor %}
             </td>
             <td class="p-2">{{ cg.classroom|default:"-" }}</td>
-            <td class="p-2 flex gap-2">
+            <td class="p-2 flex flex-wrap gap-2">
               <a href="{% url 'adminportal:assign_lecturer_classgroup' cg.pk %}" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-xs font-semibold">Assign Lecturers</a>
               <a href="{% url 'adminportal:edit_classgroup' cg.pk %}" class="bg-yellow-500 hover:bg-yellow-600 text-white px-3 py-1 rounded text-xs font-semibold">Edit</a>
-              <!-- Optionally add delete button here -->
+              <form method="post" action="{% url 'adminportal:delete_classgroup' cg.pk %}" class="inline">
+                {% csrf_token %}
+                <button type="submit"
+                        onclick="return confirm('Delete class group {{ cg.name|escapejs }}?');"
+                        class="bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded text-xs font-semibold">
+                  Delete
+                </button>
+              </form>
             </td>
           </tr>
           {% endfor %}
@@ -99,6 +106,7 @@
             <th class="p-2">Subject Name</th>
             <th class="p-2">Subject Code</th>
             <th class="p-2">Description</th>
+            <th class="p-2">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -107,6 +115,22 @@
             <td class="p-2">{{ subject.name }}</td>
             <td class="p-2">{{ subject.code }}</td>
             <td class="p-2">{{ subject.description|default:"-" }}</td>
+            <td class="p-2">
+              <div class="flex items-center gap-2">
+                <a href="{% url 'adminportal:edit_subject' subject.pk %}"
+                   class="bg-yellow-500 hover:bg-yellow-600 text-white px-3 py-1 rounded text-xs font-semibold">
+                  Edit
+                </a>
+                <form method="post" action="{% url 'adminportal:delete_subject' subject.pk %}" class="inline">
+                  {% csrf_token %}
+                  <button type="submit"
+                          onclick="return confirm('Delete subject {{ subject.name|escapejs }}?');"
+                          class="bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded text-xs font-semibold">
+                    Delete
+                  </button>
+                </form>
+              </div>
+            </td>
           </tr>
           {% endfor %}
         </tbody>

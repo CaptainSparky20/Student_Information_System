@@ -5,12 +5,47 @@
 
 {% block content_inner %}
 <div class="max-w-7xl mx-auto mt-10 p-6 bg-white/10 rounded-2xl shadow-lg backdrop-blur border border-white/20">
-  <div class="flex items-center justify-between mb-6">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
     <h1 class="text-3xl font-bold text-white">Lecturers</h1>
-    <a href="{% url 'adminportal:export_lecturers' %}" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition">
-      Export CSV
-    </a>
+    <div class="flex gap-2">
+      <a href="{% url 'adminportal:add_lecturer' %}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition">
+        + Add Lecturer
+      </a>
+      <a href="{% url 'adminportal:export_lecturers' %}" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition">
+        Export CSV
+      </a>
+    </div>
   </div>
+
+  <!-- Search & Department Filter -->
+  <form method="get" class="flex flex-col md:flex-row gap-3 mb-6">
+    <input
+      type="text"
+      name="q"
+      value="{{ q|default:'' }}"
+      placeholder="Search by name or email..."
+      class="md:w-72 px-4 py-2 rounded-lg bg-white/10 text-white border border-white/20 placeholder-gray-300 focus:ring-2 focus:ring-blue-500 focus:outline-none transition"
+    />
+    <select
+      name="department"
+      class="md:w-56 px-4 py-2 rounded-lg bg-gray-800/90 text-white border border-white/20 focus:ring-2 focus:ring-blue-500 focus:outline-none transition"
+    >
+      <option value="">All Departments</option>
+      {% for dept in departments %}
+        <option value="{{ dept.id }}" {% if selected_department == dept.id|stringformat:"s" %}selected{% endif %}>
+          {{ dept.name }}
+        </option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold transition">
+      Filter
+    </button>
+    {% if q or selected_department %}
+      <a href="{% url 'adminportal:lecturer_list' %}" class="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white text-center transition">
+        Reset
+      </a>
+    {% endif %}
+  </form>
 
   <!-- Table -->
   <div class="overflow-x-auto">
@@ -22,8 +57,10 @@
           <th class="p-4">Email</th>
           <th class="p-4">Phone</th>
           <th class="p-4">Department</th>
-          <th class="p-4">Date Joined</th>
+          <th class="p-4">Subjects</th>
           <th class="p-4">Class Groups</th>
+          <th class="p-4">Status</th>
+          <th class="p-4">Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -49,7 +86,11 @@
             {% if lecturer.user.department %}{{ lecturer.user.department.name }}{% else %}-{% endif %}
           </td>
           <td class="p-4">
-            {{ lecturer.user.date_joined|date:"Y-m-d"|default:"-" }}
+            {% for subject in lecturer.subjects.all %}
+              <span class="inline-block px-2 py-0.5 rounded bg-indigo-900/40 text-indigo-100 text-xs mr-1 mb-1">{{ subject.code }}</span>
+            {% empty %}
+              <span class="text-gray-400 italic">None</span>
+            {% endfor %}
           </td>
           <td class="p-4">
             {% for classgroup in lecturer.classgroups.all %}
@@ -58,10 +99,32 @@
               <span class="text-gray-400 italic">Not Assigned</span>
             {% endfor %}
           </td>
+          <td class="p-4 whitespace-nowrap">
+            {% if lecturer.user.is_active %}
+              <span class="px-2 py-1 rounded text-xs bg-emerald-600/30 border border-emerald-400/40 text-emerald-200">Active</span>
+            {% else %}
+              <span class="px-2 py-1 rounded text-xs bg-red-600/30 border border-red-400/40 text-red-200">Inactive</span>
+            {% endif %}
+          </td>
+          <td class="p-4 whitespace-nowrap">
+            <div class="flex items-center gap-2">
+              <a href="{% url 'adminportal:edit_lecturer' lecturer.pk %}"
+                 class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">
+                Edit
+              </a>
+              <form method="post" action="{% url 'adminportal:toggle_lecturer_active' lecturer.pk %}">
+                {% csrf_token %}
+                <button type="submit"
+                        class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition {% if lecturer.user.is_active %}bg-amber-600 hover:bg-amber-700{% else %}bg-emerald-600 hover:bg-emerald-700{% endif %}">
+                  {% if lecturer.user.is_active %}Deactivate{% else %}Activate{% endif %}
+                </button>
+              </form>
+            </div>
+          </td>
         </tr>
         {% empty %}
         <tr>
-          <td colspan="7" class="p-4 text-center text-gray-400">No lecturers found.</td>
+          <td colspan="9" class="p-4 text-center text-gray-400">No lecturers found.</td>
         </tr>
         {% endfor %}
       </tbody>

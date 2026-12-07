@@ -1,31 +1,38 @@
 import csv
 import re
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
-from django.db.models import Q, Prefetch
+from django.db import transaction
+from django.db.models import Avg, Count, Q, Prefetch
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.decorators import role_required
 from accounts.models import CustomUser
 from core.forms import ParentForm
 from core.models import (
+    Assessment,
     Lecturer,
     ClassGroup,
     Enrollment,
     Attendance,
+    Grade,
     Student,
     StudentAchievement,
     DisciplinaryAction,
     Parent,
+    TimetableSlot,
 )
 from core.utils import csv_safe_row, paginate_queryset
 from notifications.models import Notification
 from .forms import (
+    AssessmentForm,
     AttendanceForm,
     MessageForm,
     AttendanceHistoryFilterForm,
@@ -159,7 +166,7 @@ def take_attendance(request):
         enroll.attendance_selected_date = att.status if att else None
         enroll.remarks = att.description if att else ""
 
-    statuses = ["present", "absent"]
+    statuses = ["present", "late", "excused", "absent"]
 
     if request.method == "POST" and "save_attendance" in request.POST:
         updated = 0
@@ -436,6 +443,44 @@ def student_achievements(request, student_id):
 
 
 @role_required(CustomUser.Role.LECTURER)
+def edit_student_achievement(request, student_id, achievement_id):
+    lecturer = _get_lecturer_or_404(request)
+    student = get_object_or_404(Student.objects.select_related("user"), id=student_id)
+    if not _lecturer_can_access_student(lecturer, student):
+        return HttpResponseForbidden("You are not authorized to manage this student.")
+
+    achievement = get_object_or_404(StudentAchievement, pk=achievement_id, student=student)
+    if request.method == "POST":
+        form = StudentAchievementForm(request.POST, instance=achievement)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Achievement updated successfully.")
+            return redirect('lecturer:student_achievements', student_id=student.id)
+    else:
+        form = StudentAchievementForm(instance=achievement)
+
+    return render(request, 'lecturer/edit_student_achievement.html', {
+        'student': student,
+        'achievement': achievement,
+        'form': form,
+    })
+
+
+@require_POST
+@role_required(CustomUser.Role.LECTURER)
+def delete_student_achievement(request, student_id, achievement_id):
+    lecturer = _get_lecturer_or_404(request)
+    student = get_object_or_404(Student.objects.select_related("user"), id=student_id)
+    if not _lecturer_can_access_student(lecturer, student):
+        return HttpResponseForbidden("You are not authorized to manage this student.")
+
+    achievement = get_object_or_404(StudentAchievement, pk=achievement_id, student=student)
+    achievement.delete()
+    messages.success(request, "Achievement deleted.")
+    return redirect('lecturer:student_achievements', student_id=student.id)
+
+
+@role_required(CustomUser.Role.LECTURER)
 def student_disciplinary_actions(request, student_id):
     """
     List disciplinary actions for an assigned student.
@@ -474,6 +519,44 @@ def take_disciplinary_action(request, student_id):
         "student": student,
         "form": form,
     })
+
+
+@role_required(CustomUser.Role.LECTURER)
+def edit_disciplinary_action(request, student_id, action_id):
+    lecturer = _get_lecturer_or_404(request)
+    student = get_object_or_404(Student.objects.select_related("user"), id=student_id)
+    if not _lecturer_can_access_student(lecturer, student):
+        return HttpResponseForbidden("You are not authorized to manage this student.")
+
+    action = get_object_or_404(DisciplinaryAction, pk=action_id, student=student)
+    if request.method == "POST":
+        form = DisciplinaryActionForm(request.POST, instance=action)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Disciplinary action updated successfully.")
+            return redirect('lecturer:student_disciplinary_actions', student_id=student.id)
+    else:
+        form = DisciplinaryActionForm(instance=action)
+
+    return render(request, "lecturer/edit_disciplinary_action.html", {
+        "student": student,
+        "action": action,
+        "form": form,
+    })
+
+
+@require_POST
+@role_required(CustomUser.Role.LECTURER)
+def delete_disciplinary_action(request, student_id, action_id):
+    lecturer = _get_lecturer_or_404(request)
+    student = get_object_or_404(Student.objects.select_related("user"), id=student_id)
+    if not _lecturer_can_access_student(lecturer, student):
+        return HttpResponseForbidden("You are not authorized to manage this student.")
+
+    action = get_object_or_404(DisciplinaryAction, pk=action_id, student=student)
+    action.delete()
+    messages.success(request, "Disciplinary action deleted.")
+    return redirect('lecturer:student_disciplinary_actions', student_id=student.id)
 
 
 @role_required(CustomUser.Role.LECTURER)
@@ -627,6 +710,14 @@ def send_message(request):
             messages.success(request, "Message sent successfully.")
     else:
         messages.error(request, "Please correct the errors in the message form.")
+
+    raw_next = (request.POST.get("next") or "").strip()
+    if raw_next and url_has_allowed_host_and_scheme(
+        raw_next,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(raw_next)
     return redirect('dashboard:main_dashboard')
 
 
@@ -835,3 +926,201 @@ def export_class_students(request, classgroup_id):
         ]))
 
     return response
+
+
+# ==============================================================
+# ASSESSMENTS & GRADING
+# ==============================================================
+
+@role_required(CustomUser.Role.LECTURER)
+def classgroup_assessments(request, classgroup_id):
+    lecturer = _get_lecturer_or_404(request)
+    classgroup = _get_assigned_classgroup_or_403(lecturer, classgroup_id)
+    if classgroup is None:
+        return HttpResponseForbidden("You are not authorized to manage assessments for this class group.")
+
+    if request.method == "POST":
+        form = AssessmentForm(request.POST, classgroup=classgroup)
+        if form.is_valid():
+            assessment = form.save(commit=False)
+            assessment.class_group = classgroup
+            assessment.created_by = request.user
+            assessment.save()
+            messages.success(request, f"Assessment '{assessment.title}' created. You can now enter grades.")
+            return redirect("lecturer:grade_assessment", assessment_id=assessment.id)
+    else:
+        form = AssessmentForm(classgroup=classgroup)
+
+    assessments = (
+        Assessment.objects
+        .filter(class_group=classgroup)
+        .select_related("subject")
+        .annotate(graded_count=Count("grades", distinct=True), avg_score=Avg("grades__score"))
+        .order_by("-date", "-id")
+    )
+    page_obj = paginate_queryset(request, assessments)
+    enrolled_count = Enrollment.objects.filter(class_group=classgroup).count()
+
+    return render(request, "lecturer/assessments.html", {
+        "classgroup": classgroup,
+        "form": form,
+        "assessments": page_obj,
+        "page_obj": page_obj,
+        "enrolled_count": enrolled_count,
+    })
+
+
+@role_required(CustomUser.Role.LECTURER)
+def grade_assessment(request, assessment_id):
+    lecturer = _get_lecturer_or_404(request)
+    assessment = get_object_or_404(
+        Assessment.objects.select_related("class_group__course", "subject"),
+        pk=assessment_id,
+    )
+    if not assessment.class_group.lecturers.filter(pk=lecturer.pk).exists():
+        return HttpResponseForbidden("You are not authorized to grade this assessment.")
+
+    enrollments = list(
+        Enrollment.objects
+        .filter(class_group=assessment.class_group)
+        .select_related("student__user")
+        .order_by("student__user__full_name", "student__user__id")
+    )
+    grade_map = {g.student_id: g for g in Grade.objects.filter(assessment=assessment)}
+
+    if request.method == "POST":
+        errors = []
+        parsed_entries = []
+        for enr in enrollments:
+            stu = enr.student
+            raw_score = (request.POST.get(f"score_{stu.id}") or "").strip()
+            remarks = (request.POST.get(f"remarks_{stu.id}") or "").strip()[:255]
+            if raw_score == "":
+                continue
+            try:
+                score_val = Decimal(raw_score)
+            except InvalidOperation:
+                errors.append(f"Invalid score for {stu.user.get_full_name()}: '{raw_score}'.")
+                continue
+            if score_val < Decimal("0") or score_val > assessment.max_score:
+                errors.append(
+                    f"Score for {stu.user.get_full_name()} must be between 0 and {assessment.max_score}."
+                )
+                continue
+            parsed_entries.append((stu, score_val, remarks))
+
+        if errors:
+            for err in errors:
+                messages.error(request, err)
+        else:
+            with transaction.atomic():
+                for stu, score_val, remarks in parsed_entries:
+                    Grade.objects.update_or_create(
+                        assessment=assessment,
+                        student=stu,
+                        defaults={
+                            "score": score_val,
+                            "remarks": remarks,
+                            "graded_by": request.user,
+                        },
+                    )
+            messages.success(request, f"Saved grades for {len(parsed_entries)} student{'s' if len(parsed_entries) != 1 else ''}.")
+            return redirect("lecturer:grade_assessment", assessment_id=assessment.id)
+
+    rows = []
+    for enr in enrollments:
+        grade = grade_map.get(enr.student_id)
+        rows.append({
+            "student": enr.student,
+            "grade": grade,
+        })
+
+    return render(request, "lecturer/grade_assessment.html", {
+        "assessment": assessment,
+        "classgroup": assessment.class_group,
+        "rows": rows,
+    })
+
+
+@role_required(CustomUser.Role.LECTURER)
+def export_assessment_grades(request, assessment_id):
+    lecturer = _get_lecturer_or_404(request)
+    assessment = get_object_or_404(
+        Assessment.objects.select_related("class_group__course", "subject"),
+        pk=assessment_id,
+    )
+    if not assessment.class_group.lecturers.filter(pk=lecturer.pk).exists():
+        return HttpResponseForbidden("You are not authorized to export grades for this assessment.")
+
+    enrollments = (
+        Enrollment.objects
+        .filter(class_group=assessment.class_group)
+        .select_related("student__user")
+        .order_by("student__user__full_name", "student__user__id")
+    )
+    grade_map = {g.student_id: g for g in Grade.objects.filter(assessment=assessment)}
+
+    safe_title = re.sub(r"[^A-Za-z0-9._-]+", "_", assessment.title).strip("_") or "assessment"
+    response = HttpResponse(content_type="text/csv")
+    response["Content-Disposition"] = f'attachment; filename="grades_{safe_title}.csv"'
+    writer = csv.writer(response)
+    writer.writerow(["Student Name", "Email", "Score", "Max Score", "Percentage (%)", "Grade", "Remarks"])
+
+    for enr in enrollments:
+        stu = enr.student
+        g = grade_map.get(stu.id)
+        writer.writerow(csv_safe_row([
+            stu.user.get_full_name(),
+            stu.user.email,
+            f"{g.score:.2f}" if g else "-",
+            f"{assessment.max_score:.2f}",
+            f"{g.percentage:.2f}" if g else "-",
+            g.letter_grade if g else "-",
+            g.remarks if g and g.remarks else "",
+        ]))
+    return response
+
+
+@require_POST
+@role_required(CustomUser.Role.LECTURER)
+def delete_assessment(request, assessment_id):
+    lecturer = _get_lecturer_or_404(request)
+    assessment = get_object_or_404(Assessment.objects.select_related("class_group"), pk=assessment_id)
+    if not assessment.class_group.lecturers.filter(pk=lecturer.pk).exists():
+        return HttpResponseForbidden("You are not authorized to delete this assessment.")
+    cg_id = assessment.class_group_id
+    title = assessment.title
+    assessment.delete()
+    messages.success(request, f"Assessment '{title}' deleted.")
+    return redirect("lecturer:classgroup_assessments", classgroup_id=cg_id)
+
+
+# ==============================================================
+# LECTURER TIMETABLE
+# ==============================================================
+
+@role_required(CustomUser.Role.LECTURER)
+def lecturer_timetable(request):
+    from collections import defaultdict
+
+    lecturer = _get_lecturer_or_404(request)
+    slots = (
+        TimetableSlot.objects
+        .filter(Q(lecturer=lecturer) | Q(class_group__lecturers=lecturer))
+        .select_related("class_group__course", "subject", "lecturer__user")
+        .distinct()
+        .order_by("day_of_week", "start_time", "id")
+    )
+    slots_by_day = defaultdict(list)
+    for slot in slots:
+        slots_by_day[slot.day_of_week].append(slot)
+
+    schedule = [
+        {"day_value": val, "day_name": label, "slots": slots_by_day.get(val, [])}
+        for val, label in TimetableSlot.DayOfWeek.choices
+    ]
+    return render(request, "lecturer/timetable.html", {
+        "lecturer": lecturer,
+        "schedule": schedule,
+        "has_slots": any(slots_by_day.values()),
+    })

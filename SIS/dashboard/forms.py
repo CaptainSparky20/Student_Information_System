@@ -1,6 +1,6 @@
 from django import forms
 from accounts.models import CustomUser
-from core.models import Department, Student, Course, Subject, ClassGroup, Lecturer
+from core.models import Announcement, Department, Student, Course, Subject, ClassGroup, Lecturer
 
 # ---------- ADMIN PROFILE FORM ----------
 class AdminProfileForm(forms.ModelForm):
@@ -121,3 +121,39 @@ class StudentExtraProfileForm(forms.ModelForm):
         widgets = {
             'date_of_birth': forms.DateInput(attrs={'type': 'date'}),
         }
+
+
+# ---------- ANNOUNCEMENT FORM ----------
+class AnnouncementForm(forms.ModelForm):
+    send_notifications = forms.BooleanField(
+        required=False,
+        initial=True,
+        label="Send notifications to target recipients",
+    )
+
+    class Meta:
+        model = Announcement
+        fields = ['title', 'body', 'audience', 'class_group', 'is_pinned']
+        widgets = {
+            'title': forms.TextInput(attrs={'placeholder': 'Announcement title'}),
+            'body': forms.Textarea(attrs={'rows': 4, 'placeholder': 'Write announcement details...'}),
+            'audience': forms.Select(attrs={'class': 'w-full px-3 py-2 rounded-lg bg-white text-black border border-gray-300'}),
+            'class_group': forms.Select(attrs={'class': 'w-full px-3 py-2 rounded-lg bg-white text-black border border-gray-300'}),
+        }
+
+    def __init__(self, *args, user=None, allowed_classgroups=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.user = user
+        if user and user.role == CustomUser.Role.LECTURER:
+            self.fields['audience'].choices = [
+                (Announcement.Audience.CLASS_GROUP, "Specific Class Group"),
+            ]
+            self.fields['audience'].initial = Announcement.Audience.CLASS_GROUP
+            self.fields['class_group'].queryset = (
+                allowed_classgroups if allowed_classgroups is not None else ClassGroup.objects.none()
+            )
+            self.fields['class_group'].required = True
+            self.fields.pop('is_pinned', None)
+        else:
+            self.fields['class_group'].queryset = ClassGroup.objects.select_related('course').order_by('course__code', 'name')
+            self.fields['class_group'].required = False

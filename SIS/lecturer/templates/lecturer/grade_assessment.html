@@ -1,0 +1,94 @@
+{% extends 'lecturer/base_lecturer.html' %}
+
+{% block title %}Grade — {{ assessment.title }}{% endblock %}
+
+{% block content_inner %}
+<div class="max-w-5xl mx-auto mt-8 bg-white/10 backdrop-blur-md rounded-2xl p-6 md:p-8 border border-white/20 shadow-xl text-white">
+  <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
+    <div>
+      <h1 class="text-2xl md:text-3xl font-bold">{{ assessment.title }}</h1>
+      <p class="text-sm text-blue-200 mt-1">
+        {{ classgroup.name }} • {{ assessment.subject.name }} ({{ assessment.subject.code }}) •
+        {{ assessment.get_assessment_type_display }} • Max Score: <strong>{{ assessment.max_score }}</strong> • Weight: {{ assessment.weight }}%
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'lecturer:export_assessment_grades' assessment.id %}"
+         class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
+        Export Grades CSV
+      </a>
+      <a href="{% url 'lecturer:classgroup_assessments' classgroup.id %}"
+         class="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-sm text-white transition">
+        Back to Assessments
+      </a>
+    </div>
+  </div>
+
+  <form method="post">
+    {% csrf_token %}
+    <div class="overflow-x-auto">
+      <table class="min-w-full bg-white/5 border border-white/10 rounded-xl text-sm">
+        <thead class="bg-white/10 text-left uppercase text-xs font-semibold text-gray-200">
+          <tr>
+            <th class="p-3">#</th>
+            <th class="p-3">Student</th>
+            <th class="p-3">Email</th>
+            <th class="p-3">Score (0 – {{ assessment.max_score }})</th>
+            <th class="p-3 text-center">Current Grade</th>
+            <th class="p-3">Remarks</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            <tr class="border-t border-white/10 hover:bg-white/5 transition">
+              <td class="p-3">{{ forloop.counter }}</td>
+              <td class="p-3 font-medium whitespace-nowrap">{{ row.student.user.get_full_name }}</td>
+              <td class="p-3 text-blue-200">{{ row.student.user.email }}</td>
+              <td class="p-3">
+                <input type="number"
+                       name="score_{{ row.student.id }}"
+                       step="0.01"
+                       min="0"
+                       max="{{ assessment.max_score }}"
+                       value="{% if row.grade %}{{ row.grade.score }}{% endif %}"
+                       placeholder="—"
+                       class="w-32 px-3 py-1.5 rounded-lg bg-white/15 border border-white/25 text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              </td>
+              <td class="p-3 text-center whitespace-nowrap">
+                {% if row.grade %}
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-600/40 border border-indigo-400/50">
+                    {{ row.grade.letter_grade }} ({{ row.grade.percentage }}%)
+                  </span>
+                {% else %}
+                  <span class="text-gray-400 italic">Not graded</span>
+                {% endif %}
+              </td>
+              <td class="p-3">
+                <input type="text"
+                       name="remarks_{{ row.student.id }}"
+                       maxlength="255"
+                       value="{% if row.grade %}{{ row.grade.remarks }}{% endif %}"
+                       placeholder="Optional comment"
+                       class="w-full px-3 py-1.5 rounded-lg bg-white/10 border border-white/20 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500">
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="6" class="p-6 text-center text-gray-400">No students enrolled in this class group.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if rows %}
+      <div class="mt-6 flex justify-end">
+        <button type="submit"
+                class="px-8 py-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold shadow transition">
+          Save Grades
+        </button>
+      </div>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

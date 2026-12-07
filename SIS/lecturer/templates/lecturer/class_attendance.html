@@ -3,38 +3,44 @@
 {% block title %}Class Students & Attendance{% endblock %}
 
 {% block content_inner %}
-<div class="max-w-3xl mx-auto bg-white/10 p-8 rounded-2xl shadow mt-10">
+<div class="max-w-5xl mx-auto bg-white/10 p-8 rounded-2xl shadow mt-10 border border-white/20">
   <div class="flex flex-col md:flex-row md:justify-between md:items-center mb-6 gap-4">
     <div>
-      <h2 class="text-2xl font-bold text-white mb-2">Class: {{ classgroup.name }}</h2>
-      <div class="text-blue-200">
-        <strong>Course:</strong> {{ classgroup.course.name }}<br>
-        <strong>Year:</strong> {{ classgroup.year }}<br>
+      <h2 class="text-2xl font-bold text-white mb-2">Class Attendance Summary: {{ classgroup.name }}</h2>
+      <div class="text-blue-200 text-sm">
+        <strong>Course:</strong> {{ classgroup.course.name }} •
+        <strong>Year:</strong> {{ classgroup.year }} •
         <strong>Classroom:</strong> {{ classgroup.classroom|default:"-" }}
       </div>
     </div>
-    <div class="mt-4 md:mt-0 flex gap-2 justify-end">
-      <a href="{% url 'lecturer:export_attendance' %}?classgroup={{ classgroup.id }}&period=all" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition shadow">
+    <div class="mt-4 md:mt-0 flex flex-wrap gap-2 justify-end">
+      <a href="{% url 'lecturer:attendance_list' %}?classgroup={{ classgroup.id }}"
+         class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition shadow">
+        Take Bulk Attendance
+      </a>
+      <a href="{% url 'lecturer:export_attendance' %}?classgroup={{ classgroup.id }}&period=all"
+         class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition shadow">
         Export CSV
       </a>
     </div>
   </div>
   <div class="overflow-x-auto">
     <table class="w-full bg-white/5 rounded-xl shadow border border-white/10 mb-4">
-      <thead>
+      <thead class="bg-white/10 text-xs uppercase">
         <tr>
           <th class="p-4 text-left text-white">#</th>
           <th class="p-4 text-left text-white">Student</th>
           <th class="p-4 text-left text-white">Email</th>
-          <th class="p-4 text-center text-white">Present</th>
+          <th class="p-4 text-center text-white">Attended</th>
           <th class="p-4 text-center text-white">Absent</th>
           <th class="p-4 text-center text-white">Total</th>
           <th class="p-4 text-center text-white">Attendance (%)</th>
+          <th class="p-4 text-center text-white">Actions</th>
         </tr>
       </thead>
       <tbody>
         {% for row in enrollments %}
-        <tr class="border-t border-white/10">
+        <tr class="border-t border-white/10 hover:bg-white/5 transition">
           <td class="p-4 text-white">{{ forloop.counter }}</td>
           <td class="p-4 flex items-center gap-3 text-white">
             {% if row.user.profile_picture %}
@@ -45,7 +51,7 @@
                 {{ row.user.get_full_name|first|default:"?" }}
               </div>
             {% endif %}
-            <span>{{ row.user.get_full_name }}</span>
+            <span class="font-medium">{{ row.user.get_full_name }}</span>
           </td>
           <td class="p-4">
             <a href="mailto:{{ row.email }}" class="text-blue-200 hover:underline">{{ row.email }}</a>
@@ -60,10 +66,22 @@
               <span class="text-gray-300">N/A</span>
             {% endif %}
           </td>
+          <td class="p-4 text-center whitespace-nowrap">
+            <div class="flex justify-center gap-2">
+              <a href="{% url 'lecturer:mark_individual_attendance' row.enrollment.id %}"
+                 class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition">
+                Mark Individual
+              </a>
+              <a href="{% url 'lecturer:student_full_details' row.enrollment.student_id %}"
+                 class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">
+                Details
+              </a>
+            </div>
+          </td>
         </tr>
         {% empty %}
         <tr>
-          <td colspan="7" class="p-4 text-gray-400 text-center">No students found for this class group.</td>
+          <td colspan="8" class="p-4 text-gray-400 text-center">No students found for this class group.</td>
         </tr>
         {% endfor %}
       </tbody>

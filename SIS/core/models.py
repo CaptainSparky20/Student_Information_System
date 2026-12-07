@@ -356,3 +356,300 @@ class StudentFeeInstallment(models.Model):
     def __str__(self):
         status = "Paid" if self.is_paid else "Unpaid"
         return f"{self.plan} – #{self.sequence_no} ({self.amount}) [{status}]"
+
+
+# ---------- Assessments & Grades ----------
+class Assessment(models.Model):
+    class Type(models.TextChoices):
+        EXAM = "exam", "Exam"
+        QUIZ = "quiz", "Quiz"
+        ASSIGNMENT = "assignment", "Assignment"
+        PROJECT = "project", "Project"
+        LAB = "lab", "Lab"
+        OTHER = "other", "Other"
+
+    class_group = models.ForeignKey(ClassGroup, on_delete=models.CASCADE, related_name="assessments")
+    subject = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name="assessments")
+    title = models.CharField(max_length=150)
+    assessment_type = models.CharField(max_length=20, choices=Type.choices, default=Type.ASSIGNMENT)
+    max_score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("100.00"),
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    weight = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("100.00"),
+        validators=[MinValueValidator(Decimal("0.01")), MaxValueValidator(Decimal("100.00"))],
+        help_text="Weight percentage toward subject grade (e.g., 20, 40, 100).",
+    )
+    date = models.DateField(default=timezone.localdate)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_assessments",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-date", "-id")
+
+    def clean(self):
+        super().clean()
+        if self.class_group_id and self.subject_id and self.subject.course_id != self.class_group.course_id:
+            raise ValidationError({"subject": "Selected subject must belong to the class group's course."})
+
+    def __str__(self):
+        return f"{self.title} ({self.subject.code} – {self.class_group.name})"
+
+
+class Grade(models.Model):
+    # Standard 4.00 GPA scale (Malaysian higher-education convention)
+    GRADE_SCALE = (
+        (Decimal("80.00"), "A", Decimal("4.00")),
+        (Decimal("75.00"), "A-", Decimal("3.67")),
+        (Decimal("70.00"), "B+", Decimal("3.33")),
+        (Decimal("65.00"), "B", Decimal("3.00")),
+        (Decimal("60.00"), "B-", Decimal("2.67")),
+        (Decimal("55.00"), "C+", Decimal("2.33")),
+        (Decimal("50.00"), "C", Decimal("2.00")),
+        (Decimal("40.00"), "D", Decimal("1.00")),
+        (Decimal("0.00"), "F", Decimal("0.00")),
+    )
+
+    assessment = models.ForeignKey(Assessment, on_delete=models.CASCADE, related_name="grades")
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="grades")
+    score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+    remarks = models.CharField(max_length=255, blank=True)
+    graded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recorded_grades",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("assessment", "student")
+        ordering = ("-assessment__date", "-id")
+
+    def clean(self):
+        super().clean()
+        if self.assessment_id and self.score is not None and self.score > self.assessment.max_score:
+            raise ValidationError({"score": f"Score cannot exceed maximum score ({self.assessment.max_score})."})
+        if self.assessment_id and self.student_id:
+            if not Enrollment.objects.filter(
+                student_id=self.student_id,
+                class_group_id=self.assessment.class_group_id,
+            ).exists():
+                raise ValidationError({"student": "Student must be enrolled in the assessment's class group."})
+
+    @classmethod
+    def score_to_letter_and_points(cls, percentage) -> tuple[str, Decimal]:
+        pct = Decimal(str(percentage))
+        for threshold, letter, points in cls.GRADE_SCALE:
+            if pct >= threshold:
+                return letter, points
+        return "F", Decimal("0.00")
+
+    @property
+    def percentage(self) -> Decimal:
+        if not self.assessment_id or not self.assessment.max_score:
+            return Decimal("0.00")
+        return ((self.score / self.assessment.max_score) * Decimal("100")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+    @property
+    def letter_grade(self) -> str:
+        letter, _ = self.score_to_letter_and_points(self.percentage)
+        return letter
+
+    @property
+    def grade_points(self) -> Decimal:
+        _, points = self.score_to_letter_and_points(self.percentage)
+        return points
+
+    @classmethod
+    def summarize_transcript(cls, grades) -> dict:
+        """
+        Group grades by subject using assessment weights to compute per-subject
+        percentage, letter grade, grade points, and overall GPA.
+        """
+        by_subject = {}
+        for g in grades:
+            subj = g.assessment.subject
+            entry = by_subject.setdefault(subj.id, {
+                "subject": subj,
+                "grades": [],
+                "weighted_sum": Decimal("0.00"),
+                "weight_total": Decimal("0.00"),
+            })
+            pct = g.percentage
+            w = g.assessment.weight or Decimal("1.00")
+            entry["grades"].append(g)
+            entry["weighted_sum"] += pct * w
+            entry["weight_total"] += w
+
+        subjects = []
+        gpa_sum = Decimal("0.00")
+        pct_sum = Decimal("0.00")
+        for entry in sorted(by_subject.values(), key=lambda e: (e["subject"].code, e["subject"].name)):
+            avg_pct = (
+                (entry["weighted_sum"] / entry["weight_total"]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if entry["weight_total"] > 0
+                else Decimal("0.00")
+            )
+            letter, points = cls.score_to_letter_and_points(avg_pct)
+            subjects.append({
+                "subject": entry["subject"],
+                "grades": entry["grades"],
+                "percentage": avg_pct,
+                "letter_grade": letter,
+                "grade_points": points,
+            })
+            gpa_sum += points
+            pct_sum += avg_pct
+
+        count = len(subjects)
+        gpa = (gpa_sum / Decimal(count)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if count else None
+        overall_avg = (pct_sum / Decimal(count)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if count else None
+        return {
+            "subjects": subjects,
+            "gpa": gpa,
+            "overall_average": overall_avg,
+        }
+
+    def __str__(self):
+        return f"{self.student} – {self.assessment.title}: {self.score}/{self.assessment.max_score}"
+
+
+# ---------- Class Timetable ----------
+class TimetableSlot(models.Model):
+    class DayOfWeek(models.IntegerChoices):
+        MONDAY = 0, "Monday"
+        TUESDAY = 1, "Tuesday"
+        WEDNESDAY = 2, "Wednesday"
+        THURSDAY = 3, "Thursday"
+        FRIDAY = 4, "Friday"
+        SATURDAY = 5, "Saturday"
+        SUNDAY = 6, "Sunday"
+
+    class_group = models.ForeignKey(ClassGroup, on_delete=models.CASCADE, related_name="timetable_slots")
+    subject = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name="timetable_slots")
+    lecturer = models.ForeignKey(
+        Lecturer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="timetable_slots",
+    )
+    day_of_week = models.PositiveSmallIntegerField(choices=DayOfWeek.choices)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    room = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        ordering = ("day_of_week", "start_time", "id")
+
+    def clean(self):
+        super().clean()
+        if self.start_time and self.end_time and self.end_time <= self.start_time:
+            raise ValidationError({"end_time": "End time must be after start time."})
+        if self.class_group_id and self.subject_id and self.subject.course_id != self.class_group.course_id:
+            raise ValidationError({"subject": "Subject must belong to the class group's course."})
+        if self.class_group_id and self.day_of_week is not None and self.start_time and self.end_time:
+            overlap = TimetableSlot.objects.filter(
+                class_group_id=self.class_group_id,
+                day_of_week=self.day_of_week,
+                start_time__lt=self.end_time,
+                end_time__gt=self.start_time,
+            )
+            if self.pk:
+                overlap = overlap.exclude(pk=self.pk)
+            if overlap.exists():
+                raise ValidationError("This time slot overlaps with an existing class slot for this class group.")
+
+    def __str__(self):
+        return f"{self.class_group.name} – {self.get_day_of_week_display()} {self.start_time:%H:%M}-{self.end_time:%H:%M} ({self.subject.code})"
+
+
+# ---------- Announcements / Noticeboard ----------
+class Announcement(models.Model):
+    class Audience(models.TextChoices):
+        ALL = "all", "Everyone"
+        STUDENTS = "students", "All Students"
+        LECTURERS = "lecturers", "All Lecturers"
+        CLASS_GROUP = "class_group", "Specific Class Group"
+
+    title = models.CharField(max_length=200)
+    body = models.TextField()
+    audience = models.CharField(max_length=20, choices=Audience.choices, default=Audience.ALL)
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="announcements",
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="announcements",
+    )
+    is_pinned = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-is_pinned", "-created_at", "-id")
+
+    def clean(self):
+        super().clean()
+        if self.audience == self.Audience.CLASS_GROUP and not self.class_group_id:
+            raise ValidationError({"class_group": "Please select a class group for class-specific announcements."})
+        if self.audience != self.Audience.CLASS_GROUP:
+            self.class_group = None
+
+    def notify_recipients(self) -> int:
+        """Bulk-deliver notifications to active users matching this announcement's audience."""
+        from django.contrib.auth import get_user_model
+        from notifications.models import Notification
+
+        User = get_user_model()
+        if self.audience == self.Audience.ALL:
+            recipients = User.objects.filter(is_active=True)
+        elif self.audience == self.Audience.STUDENTS:
+            recipients = User.objects.filter(is_active=True, role=User.Role.STUDENT)
+        elif self.audience == self.Audience.LECTURERS:
+            recipients = User.objects.filter(is_active=True, role=User.Role.LECTURER)
+        elif self.audience == self.Audience.CLASS_GROUP and self.class_group_id:
+            recipients = User.objects.filter(
+                is_active=True,
+                student__enrollment__class_group_id=self.class_group_id,
+            ).distinct()
+        else:
+            return 0
+
+        if self.author_id:
+            recipients = recipients.exclude(pk=self.author_id)
+
+        prefix = f"[{self.class_group.name}] " if self.class_group_id else "[Announcement] "
+        msg = f"{prefix}{self.title}"
+        notifications = [Notification(recipient_id=uid, message=msg) for uid in recipients.values_list("id", flat=True)]
+        if notifications:
+            Notification.objects.bulk_create(notifications)
+        return len(notifications)
+
+    def __str__(self):
+        return self.title

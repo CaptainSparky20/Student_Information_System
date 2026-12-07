@@ -1,10 +1,12 @@
 from django import forms
 from core.models import (
+    Assessment,
     Attendance,
     ClassGroup,
     DisciplinaryAction,
     Enrollment,
     StudentAchievement,
+    Subject,
 )
 
 
@@ -116,3 +118,32 @@ class StudentAchievementForm(forms.ModelForm):
             'date_awarded': forms.DateInput(attrs={'type': 'date'}),
             'description': forms.Textarea(attrs={'rows': 3, 'placeholder': 'Describe the achievement...'}),
         }
+
+
+# ---------- Assessment Form ----------
+class AssessmentForm(forms.ModelForm):
+    class Meta:
+        model = Assessment
+        fields = ['subject', 'title', 'assessment_type', 'max_score', 'weight', 'date']
+        widgets = {
+            'subject': forms.Select(attrs={'class': 'w-full px-3 py-2 rounded-lg bg-white text-black border border-gray-300'}),
+            'title': forms.TextInput(attrs={'placeholder': 'e.g. Midterm Exam, Assignment 1'}),
+            'assessment_type': forms.Select(attrs={'class': 'w-full px-3 py-2 rounded-lg bg-white text-black border border-gray-300'}),
+            'max_score': forms.NumberInput(attrs={'step': '0.01', 'min': '0.01'}),
+            'weight': forms.NumberInput(attrs={'step': '0.01', 'min': '0.01', 'max': '100'}),
+            'date': forms.DateInput(attrs={'type': 'date'}),
+        }
+
+    def __init__(self, *args, classgroup=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.classgroup = classgroup
+        if classgroup is not None and classgroup.course_id:
+            self.fields['subject'].queryset = Subject.objects.filter(course_id=classgroup.course_id).order_by('code', 'name')
+        else:
+            self.fields['subject'].queryset = Subject.objects.none()
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.classgroup is not None:
+            self.instance.class_group = self.classgroup
+        return cleaned

@@ -13,16 +13,19 @@ The **Student Information System (SIS)** is a Django web application designed to
 * **Authentication System:** Secure login for Students, Lecturers, and Admins (Email or IC number)
 * **Password Reset:** Email-based password reset for all users
 * **Role-Based Dashboards:**
-  * **Student Dashboard:** View courses, attendance (table & calendar), achievements, disciplinary records, classmates, and profile information
-  * **Lecturer Dashboard:** Manage attendance (bulk and individual), student records, class groups, achievements, disciplinary actions, guardian details, and student notifications
-  * **Admin Dashboard:** Manage students, lecturers, staff, departments, courses, subjects, class groups, and student fee plans/installments
+  * **Student Dashboard:** View courses, attendance (table & calendar), weighted grades & GPA transcript, weekly timetable, fee plans & installments, announcements, notifications, achievements, disciplinary records, classmates, and profile information
+  * **Lecturer Dashboard:** Manage attendance (bulk and individual across all 4 statuses), assessments & bulk grading with CSV export, weekly teaching timetable, class-group announcements, student records, achievements & disciplinary CRUD, guardian details, and student notifications
+  * **Admin Dashboard:** Full CRUD management for students, lecturers (including subject assignment), staff, departments, courses, subjects, class groups, student fee plans/installments, weekly class timetables (with overlap validation), and campus-wide/targeted announcements
+* **Assessments, Grading & GPA Transcript:** Create weighted assessments per class group, enter bulk student scores, export grades to CSV, and auto-calculate subject averages and 4.00-scale GPA transcripts
+* **Class Timetable:** Admin scheduling with time-order, course-subject, and class-group overlap checks, plus weekly schedule views for students and lecturers
+* **Announcements & Notifications:** Pinned campus-wide, role-targeted, or class-group notices with one-click bulk notification fan-out, unread badge counter, and mark-as-read controls
 * **Profile Management:** Update personal details (name, phone, address, department, profile picture, emergency contacts)
-* **Parent/Guardian Records:** Link students with parents/guardians and emergency contacts
-* **Course Management:** Departments, courses, subjects, class groups, and enrollments
-* **Attendance Management:** Mark, filter, and export attendance records
-* **Fee Management:** Create installment fee plans and track paid/unpaid installments
-* **CSV Exports:** Export students, lecturers, courses, and attendance records to CSV (with formula-injection sanitization)
-* **Responsive Design:** Mobile-friendly UI built with compiled Tailwind CSS
+* **Parent/Guardian Records:** Link and edit parents/guardians and emergency contacts
+* **Course Management:** Full CRUD for departments, courses, subjects, class groups, and student enrollments
+* **Attendance Management:** Mark, filter, summarize, and export attendance records
+* **Fee Management:** Create/edit/delete installment fee plans, track paid/unpaid installments, export CSV, and provide student read-only fee statements
+* **CSV Exports:** Export students, lecturers, courses, fee plans, attendance, and assessment grades to CSV (with formula-injection sanitization)
+* **Responsive Design:** Mobile-friendly UI built with compiled Tailwind CSS and dark/light theme toggle
 
 ## Tech Stack
 

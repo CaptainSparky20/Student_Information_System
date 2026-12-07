@@ -46,7 +46,7 @@
   </div>
 
 <!-- Contact Info -->
-<div class="bg-white/10 p-6 rounded-xl border border-white/20 space-y-1.5">
+<div class="bg-white/10 p-6 rounded-xl border border-white/20 space-y-1.5 text-white">
   <h3 class="text-lg font-semibold text-white mb-2">Contact Info</h3>
   <p>
     <span class="font-semibold text-gray-300">Email:</span>
@@ -66,51 +66,96 @@
     <span class="font-semibold text-gray-300">Date of Birth:</span>
     {{ student_profile.date_of_birth|date:"Y-m-d"|default:"-" }}
   </p>
+  {% if student_profile.emergency_name or student_profile.emergency_phone %}
+    <div class="pt-3 mt-3 border-t border-white/10">
+      <h4 class="text-sm font-semibold text-amber-200 mb-1">Emergency Contact</h4>
+      <p class="text-sm text-gray-200">
+        {{ student_profile.emergency_name|default:"-" }}
+        {% if student_profile.emergency_relation %}
+          <span class="text-gray-400">({{ student_profile.emergency_relation }})</span>
+        {% endif %}
+        {% if student_profile.emergency_phone %}
+          — <span class="font-mono">{{ student_profile.emergency_phone }}</span>
+        {% endif %}
+      </p>
+    </div>
+  {% endif %}
+</div>
+
+<!-- Send Notification / Message -->
+<div class="bg-white/10 rounded-xl p-6 border border-white/20">
+  <h3 class="text-lg font-semibold text-white mb-3">Send Notification to Student</h3>
+  <form method="post" action="{% url 'lecturer:send_message' %}" class="space-y-3">
+    {% csrf_token %}
+    <input type="hidden" name="student_email" value="{{ student_profile.user.email }}">
+    <input type="hidden" name="next" value="{{ request.path }}">
+    <textarea name="message" rows="3" required
+              placeholder="Write a message or reminder for {{ student_profile.user.get_full_name|default:student_profile.user.email }}..."
+              class="w-full px-4 py-3 rounded-lg bg-white/5 border border-white/20 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+    <div class="flex justify-end">
+      <button type="submit"
+              class="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition shadow">
+        Send Notification
+      </button>
+    </div>
+  </form>
 </div>
 
 <!-- Parent/Guardian(s) -->
 <div class="bg-white/10 rounded-xl p-6 border border-white/20">
   <div class="flex items-center justify-between mb-2">
     <h3 class="text-lg font-semibold text-white">Parent/Guardian(s)</h3>
-    <a href="{% url 'lecturer:add_parent_details' student_profile.id %}"
-       class="text-sm px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/20 text-white hover:bg-white/20 transition">
-      + Add
-    </a>
+    <div class="flex items-center gap-2">
+      <a href="{% url 'lecturer:manage_parents' student_profile.id %}"
+         class="text-sm px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/20 text-blue-200 hover:bg-white/20 transition">
+        Manage
+      </a>
+      <a href="{% url 'lecturer:add_parent_details' student_profile.id %}"
+         class="text-sm px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/20 text-white hover:bg-white/20 transition">
+        + Add
+      </a>
+    </div>
   </div>
 
   {% with parents_qs=student_profile.parents.all %}
     {% if parents_qs and parents_qs|length %}
       <ul class="space-y-3">
         {% for parent in parents_qs %}
-          <li class="flex items-start gap-3">
-            {% if parent.profile_picture %}
-              <img src="{{ parent.profile_picture.url }}" alt="{{ parent.full_name }}"
-                   class="w-10 h-10 rounded-full object-cover border border-white/20">
-            {% else %}
-              <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center text-white font-semibold">
-                {{ parent.full_name|default:"-"|slice:":1" }}
-              </div>
-            {% endif %}
-            <div class="min-w-0">
-              <div class="font-semibold text-white truncate">
-                {{ parent.full_name|default:"-" }}
-                {% with roles_list=parent.get_roles_list %}
-                  {% if roles_list %}
-                    <span class="text-gray-400 ml-1">({{ roles_list|join:", " }})</span>
-                  {% endif %}
-                {% endwith %}
-              </div>
-              <div class="text-gray-300 text-sm">
-                <span class="mr-4">Phone: {{ parent.phone_number|default:"-" }}</span>
-                <span>Email: {{ parent.email|default:"-" }}</span>
-              </div>
-              {% if parent.address %}
-                <div class="text-gray-400 text-sm mt-1 break-words">Address: {{ parent.address }}</div>
+          <li class="flex items-start justify-between gap-3">
+            <div class="flex items-start gap-3 min-w-0">
+              {% if parent.profile_picture %}
+                <img src="{{ parent.profile_picture.url }}" alt="{{ parent.full_name }}"
+                     class="w-10 h-10 rounded-full object-cover border border-white/20">
+              {% else %}
+                <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center text-white font-semibold shrink-0">
+                  {{ parent.full_name|default:"-"|slice:":1" }}
+                </div>
               {% endif %}
-              {% if parent.occupation %}
-                <div class="text-gray-400 text-sm">Occupation: {{ parent.occupation }}</div>
-              {% endif %}
+              <div class="min-w-0">
+                <div class="font-semibold text-white truncate">
+                  {{ parent.full_name|default:"-" }}
+                  {% with roles_list=parent.get_roles_list %}
+                    {% if roles_list %}
+                      <span class="text-gray-400 ml-1">({{ roles_list|join:", " }})</span>
+                    {% endif %}
+                  {% endwith %}
+                </div>
+                <div class="text-gray-300 text-sm">
+                  <span class="mr-4">Phone: {{ parent.phone_number|default:"-" }}</span>
+                  <span>Email: {{ parent.email|default:"-" }}</span>
+                </div>
+                {% if parent.address %}
+                  <div class="text-gray-400 text-sm mt-1 break-words">Address: {{ parent.address }}</div>
+                {% endif %}
+                {% if parent.occupation %}
+                  <div class="text-gray-400 text-sm">Occupation: {{ parent.occupation }}</div>
+                {% endif %}
+              </div>
             </div>
+            <a href="{% url 'dashboard:parent_update' parent.pk %}?next={{ request.path|urlencode }}"
+               class="shrink-0 px-3 py-1 rounded-lg bg-blue-600/80 hover:bg-blue-700 text-white text-xs font-semibold transition">
+              Edit
+            </a>
           </li>
         {% endfor %}
       </ul>
@@ -170,7 +215,7 @@
   </div>
 
   <!-- Achievements -->
-  <div class="bg-white/10 rounded-xl p-6 border border-white/20">
+  <div class="bg-white/10 rounded-xl p-6 border border-white/20 text-white">
     <div class="flex items-center justify-between mb-2">
       <h3 class="text-lg font-semibold text-white">Achievements</h3>
       <a href="{% url 'lecturer:student_achievements' student_profile.id %}"
@@ -194,7 +239,7 @@
   </div>
 
   <!-- Disciplinary Actions -->
-  <div class="bg-white/10 rounded-xl p-6 border border-white/20">
+  <div class="bg-white/10 rounded-xl p-6 border border-white/20 text-white">
     <div class="flex items-center justify-between mb-2">
       <h3 class="text-lg font-semibold text-white">Disciplinary Actions</h3>
       <a href="{% url 'lecturer:student_disciplinary_actions' student_profile.id %}"

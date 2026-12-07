@@ -1,9 +1,10 @@
 import csv
+from decimal import Decimal
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.db import transaction
 from django.db.models import Q, Sum, Count, Prefetch
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseForbidden
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.text import slugify
@@ -11,14 +12,16 @@ from django.views.decorators.http import require_POST
 from accounts.decorators import role_required
 from accounts.models import CustomUser
 from .forms import (
-    LecturerCreationForm, StudentUpdateForm, StudentProfileUpdateForm,
+    LecturerCreationForm, LecturerUpdateForm, LecturerSubjectsForm,
+    StudentUpdateForm, StudentProfileUpdateForm, StaffUpdateForm,
     CourseForm, DepartmentForm, AddStudentForm, AssignLecturersToClassGroupForm,
     ClassGroupForm, SubjectForm, CustomUserCreationForm,
     FeePlanCreateForm, FeePlanCreateForStudentForm, InstallmentUpdateForm,
+    TimetableSlotForm,
 )
 from core.models import (
-    Department, Course, Lecturer, Student, Enrollment, ClassGroup,
-    StudentFeePlan, StudentFeeInstallment,
+    Department, Course, Subject, Lecturer, Student, Enrollment, ClassGroup,
+    StudentFeePlan, StudentFeeInstallment, TimetableSlot,
 )
 from core.utils import csv_safe_row, paginate_queryset
 
@@ -59,6 +62,8 @@ def lecturer_list(request):
         'lecturers': page_obj,
         'page_obj': page_obj,
         'departments': departments,
+        'q': query,
+        'selected_department': str(department_id) if department_id is not None else '',
     })
 
 @role_required(CustomUser.Role.ADMIN)
@@ -83,6 +88,41 @@ def add_lecturer(request):
         'departments': Department.objects.all(),
         'courses': Course.objects.all(),
     })
+
+@role_required(CustomUser.Role.ADMIN)
+def edit_lecturer(request, pk):
+    lecturer = get_object_or_404(
+        Lecturer.objects.select_related('user', 'user__department').prefetch_related('subjects'),
+        pk=pk,
+    )
+    if request.method == 'POST':
+        user_form = LecturerUpdateForm(request.POST, request.FILES, instance=lecturer.user)
+        subjects_form = LecturerSubjectsForm(request.POST, instance=lecturer)
+        if user_form.is_valid() and subjects_form.is_valid():
+            with transaction.atomic():
+                user_form.save()
+                subjects_form.save()
+            messages.success(request, f"Lecturer {lecturer.user.get_full_name()} updated successfully.")
+            return redirect('adminportal:lecturer_list')
+    else:
+        user_form = LecturerUpdateForm(instance=lecturer.user)
+        subjects_form = LecturerSubjectsForm(instance=lecturer)
+    return render(request, 'adminportal/lecturer_part/edit_lecturer.html', {
+        'lecturer': lecturer,
+        'user_form': user_form,
+        'subjects_form': subjects_form,
+    })
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def toggle_lecturer_active(request, pk):
+    lecturer = get_object_or_404(Lecturer.objects.select_related('user'), pk=pk)
+    user = lecturer.user
+    user.is_active = not user.is_active
+    user.save(update_fields=['is_active'])
+    state = "activated" if user.is_active else "deactivated"
+    messages.success(request, f"Lecturer {user.get_full_name()} {state}.")
+    return redirect('adminportal:lecturer_list')
 
 @role_required(CustomUser.Role.ADMIN)
 def export_lecturers(request):
@@ -209,7 +249,9 @@ def add_student(request):
 def student_detail(request, pk):
     student_user = get_object_or_404(CustomUser, pk=pk, role=CustomUser.Role.STUDENT)
     student_profile = get_object_or_404(
-        Student.objects.select_related('user').prefetch_related('parents', 'achievements', 'disciplinary_actions'),
+        Student.objects.select_related('user').prefetch_related(
+            'parents', 'achievements', 'disciplinary_actions', 'fee_plans__installments'
+        ),
         user=student_user,
     )
     enrollments = list(
@@ -219,10 +261,24 @@ def student_detail(request, pk):
         .order_by('-date_enrolled', '-id')
     )
     student_profile.prefetched_enrollments = enrollments
+
+    fee_plans = []
+    for plan in sorted(student_profile.fee_plans.all(), key=lambda p: (p.created_at, p.id), reverse=True):
+        insts = list(plan.installments.all())
+        total_due = sum((i.amount for i in insts), Decimal('0.00')) if insts else plan.total_amount
+        total_paid = sum((i.amount for i in insts if i.is_paid), Decimal('0.00')) if insts else Decimal('0.00')
+        fee_plans.append({
+            'plan': plan,
+            'total_due': total_due,
+            'total_paid': total_paid,
+            'balance': total_due - total_paid,
+        })
+
     return render(request, 'adminportal/student_part/student_detail.html', {
         'student_user': student_user,
         'student_profile': student_profile,
         'enrollments': enrollments,
+        'fee_plans': fee_plans,
     })
 
 @role_required(CustomUser.Role.ADMIN)
@@ -270,6 +326,30 @@ def enroll_student(request, pk):
         'student': student,
         'classgroups': classgroups,
     })
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def unenroll_student(request, pk, enrollment_id):
+    student = get_object_or_404(Student.objects.select_related('user'), user_id=pk)
+    enrollment = get_object_or_404(
+        Enrollment.objects.select_related('class_group'),
+        pk=enrollment_id,
+        student=student,
+    )
+    cg_name = enrollment.class_group.name
+    enrollment.delete()
+    messages.success(request, f"Removed {student.user.get_full_name()} from {cg_name}.")
+    return redirect('adminportal:student_detail', pk=pk)
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def toggle_student_active(request, pk):
+    student_user = get_object_or_404(CustomUser, pk=pk, role=CustomUser.Role.STUDENT)
+    student_user.is_active = not student_user.is_active
+    student_user.save(update_fields=['is_active'])
+    state = "activated" if student_user.is_active else "deactivated"
+    messages.success(request, f"Student {student_user.get_full_name()} {state}.")
+    return redirect('adminportal:student_detail', pk=pk)
 
 @role_required(CustomUser.Role.ADMIN)
 def export_students(request):
@@ -337,6 +417,39 @@ def add_staff(request):
         form = CustomUserCreationForm()
     return render(request, 'adminportal/staff_part/add_staff.html', {'form': form, 'not_permitted': False})
 
+@role_required(CustomUser.Role.ADMIN)
+def edit_staff(request, pk):
+    if not request.user.is_superuser:
+        return HttpResponseForbidden("Only superusers can edit staff accounts.")
+    staff_user = get_object_or_404(CustomUser, pk=pk, role=CustomUser.Role.ADMIN)
+    if request.method == 'POST':
+        form = StaffUpdateForm(request.POST, request.FILES, instance=staff_user)
+        if form.is_valid():
+            form.save()
+            messages.success(request, f"Staff member {staff_user.get_full_name()} updated successfully.")
+            return redirect('adminportal:staff_list')
+    else:
+        form = StaffUpdateForm(instance=staff_user)
+    return render(request, 'adminportal/staff_part/edit_staff.html', {
+        'form': form,
+        'staff_user': staff_user,
+    })
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def toggle_staff_active(request, pk):
+    if not request.user.is_superuser:
+        return HttpResponseForbidden("Only superusers can change staff status.")
+    staff_user = get_object_or_404(CustomUser, pk=pk, role=CustomUser.Role.ADMIN)
+    if staff_user.pk == request.user.pk:
+        messages.error(request, "You cannot deactivate your own account.")
+        return redirect('adminportal:staff_list')
+    staff_user.is_active = not staff_user.is_active
+    staff_user.save(update_fields=['is_active'])
+    state = "activated" if staff_user.is_active else "deactivated"
+    messages.success(request, f"Staff member {staff_user.get_full_name()} {state}.")
+    return redirect('adminportal:staff_list')
+
 
 # ---------- COURSE MANAGEMENT ----------
 
@@ -367,7 +480,10 @@ def add_course(request):
 
 @role_required(CustomUser.Role.ADMIN)
 def edit_course(request, pk):
-    course = get_object_or_404(Course, pk=pk)
+    course = get_object_or_404(
+        Course.objects.prefetch_related('classgroups__lecturers__user', 'subjects'),
+        pk=pk,
+    )
     if request.method == 'POST':
         form = CourseForm(request.POST, instance=course)
         if form.is_valid():
@@ -377,6 +493,15 @@ def edit_course(request, pk):
     else:
         form = CourseForm(instance=course)
     return render(request, 'adminportal/course_part/edit_course.html', {'form': form, 'course': course})
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def delete_course(request, pk):
+    course = get_object_or_404(Course, pk=pk)
+    name = course.name
+    course.delete()
+    messages.success(request, f"Course '{name}' deleted.")
+    return redirect('adminportal:course_list')
 
 @role_required(CustomUser.Role.ADMIN)
 def assign_lecturer_classgroup(request, pk):
@@ -473,7 +598,11 @@ def export_courses(request):
 
 @role_required(CustomUser.Role.ADMIN)
 def department_list(request):
-    departments = Department.objects.all().order_by('name', 'id')
+    departments = (
+        Department.objects
+        .annotate(course_count=Count('courses', distinct=True))
+        .order_by('name', 'id')
+    )
     page_obj = paginate_queryset(request, departments)
     return render(request, 'adminportal/department_part/department_list.html', {
         'departments': page_obj,
@@ -492,7 +621,32 @@ def add_department(request):
         form = DepartmentForm()
     return render(request, 'adminportal/department_part/add_department.html', {'form': form})
 
-# ---------- ADD CLASSGROUP & SUBJECT ----------
+@role_required(CustomUser.Role.ADMIN)
+def edit_department(request, pk):
+    department = get_object_or_404(Department, pk=pk)
+    if request.method == 'POST':
+        form = DepartmentForm(request.POST, instance=department)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Department updated successfully.")
+            return redirect('adminportal:department_list')
+    else:
+        form = DepartmentForm(instance=department)
+    return render(request, 'adminportal/department_part/edit_department.html', {
+        'form': form,
+        'department': department,
+    })
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def delete_department(request, pk):
+    department = get_object_or_404(Department, pk=pk)
+    name = department.name
+    department.delete()
+    messages.success(request, f"Department '{name}' deleted.")
+    return redirect('adminportal:department_list')
+
+# ---------- ADD / EDIT / DELETE CLASSGROUP & SUBJECT ----------
 
 @role_required(CustomUser.Role.ADMIN)
 def add_classgroup(request):
@@ -532,6 +686,32 @@ def add_subject(request):
         form = SubjectForm(initial=initial)
     return render(request, 'adminportal/course_part/add_subject.html', {'form': form})
 
+@role_required(CustomUser.Role.ADMIN)
+def edit_subject(request, pk):
+    subject = get_object_or_404(Subject.objects.select_related('course'), pk=pk)
+    if request.method == "POST":
+        form = SubjectForm(request.POST, instance=subject)
+        if form.is_valid():
+            updated = form.save()
+            messages.success(request, f"Subject '{updated.name}' updated successfully.")
+            return redirect('adminportal:edit_course', pk=updated.course.pk)
+    else:
+        form = SubjectForm(instance=subject)
+    return render(request, 'adminportal/course_part/edit_subject.html', {
+        'form': form,
+        'subject': subject,
+    })
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def delete_subject(request, pk):
+    subject = get_object_or_404(Subject.objects.select_related('course'), pk=pk)
+    course_pk = subject.course.pk
+    name = subject.name
+    subject.delete()
+    messages.success(request, f"Subject '{name}' deleted.")
+    return redirect('adminportal:edit_course', pk=course_pk)
+
 
 # ---------- CLASSGROUPS BY DEPARTMENT ----------
 @role_required(CustomUser.Role.ADMIN)
@@ -546,7 +726,6 @@ def get_classgroups_by_department(request):
     form.fields['class_group'].queryset = classgroups
     html = render_to_string('adminportal/student_part/_classgroup_dropdown.html', {'form': form})
     return HttpResponse(html)
-
 
 
 @role_required(CustomUser.Role.ADMIN)
@@ -565,6 +744,16 @@ def edit_classgroup(request, pk):
         'classgroup': classgroup,
         'course': classgroup.course,
     })
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def delete_classgroup(request, pk):
+    classgroup = get_object_or_404(ClassGroup.objects.select_related('course'), pk=pk)
+    course_pk = classgroup.course.pk
+    name = classgroup.name
+    classgroup.delete()
+    messages.success(request, f"Class group '{name}' deleted.")
+    return redirect('adminportal:edit_course', pk=course_pk)
 
 
 # ---------- FEE MANAGEMENT ----------
@@ -606,6 +795,59 @@ def fee_plan_list(request):
     return render(request, "adminportal/student_part/fees/fee_plan_list.html", context)
 
 @role_required(CustomUser.Role.ADMIN)
+def export_fee_plans(request):
+    q = request.GET.get("q", "").strip()
+    raw_status = request.GET.get("status", "").strip()
+    status = raw_status if raw_status in StudentFeePlan.Status.values else ""
+
+    plans = (
+        StudentFeePlan.objects
+        .select_related("student__user")
+        .prefetch_related("installments")
+        .order_by("-created_at", "-id")
+    )
+    if q:
+        plans = plans.filter(
+            Q(student__user__full_name__icontains=q) |
+            Q(student__user__email__icontains=q) |
+            Q(description__icontains=q)
+        )
+    if status:
+        plans = plans.filter(status=status)
+
+    response = HttpResponse(content_type="text/csv")
+    response["Content-Disposition"] = 'attachment; filename="fee_plans.csv"'
+    writer = csv.writer(response)
+    writer.writerow([
+        "Student Name",
+        "Email",
+        "Description",
+        "Start Date",
+        "Months",
+        "Total Amount (RM)",
+        "Total Paid (RM)",
+        "Balance (RM)",
+        "Status",
+    ])
+    for plan in plans:
+        insts = list(plan.installments.all())
+        total_due = sum((i.amount for i in insts), Decimal("0.00")) if insts else plan.total_amount
+        total_paid = sum((i.amount for i in insts if i.is_paid), Decimal("0.00")) if insts else Decimal("0.00")
+        balance = total_due - total_paid
+        writer.writerow(csv_safe_row([
+            plan.student.user.get_full_name(),
+            plan.student.user.email,
+            plan.description or "-",
+            plan.start_date.strftime("%Y-%m-%d") if plan.start_date else "-",
+            plan.months,
+            f"{total_due:.2f}",
+            f"{total_paid:.2f}",
+            f"{balance:.2f}",
+            plan.get_status_display(),
+        ]))
+    return response
+
+@role_required(CustomUser.Role.ADMIN)
 def fee_plan_create(request):
     if request.method == "POST":
         form = FeePlanCreateForm(request.POST)
@@ -615,7 +857,11 @@ def fee_plan_create(request):
             return redirect("adminportal:fee_plan_detail", plan_id=plan.id)
     else:
         form = FeePlanCreateForm()
-    return render(request, "adminportal/student_part/fees/fee_plan_form.html", {"form": form, "creating_for_student": None})
+    return render(request, "adminportal/student_part/fees/fee_plan_form.html", {
+        "form": form,
+        "creating_for_student": None,
+        "editing_plan": None,
+    })
 
 @role_required(CustomUser.Role.ADMIN)
 def fee_plan_create_for_student(request, student_id):
@@ -630,7 +876,39 @@ def fee_plan_create_for_student(request, student_id):
             return redirect("adminportal:fee_plan_detail", plan_id=plan.id)
     else:
         form = FeePlanCreateForStudentForm()
-    return render(request, "adminportal/student_part/fees/fee_plan_form.html", {"form": form, "creating_for_student": student})
+    return render(request, "adminportal/student_part/fees/fee_plan_form.html", {
+        "form": form,
+        "creating_for_student": student,
+        "editing_plan": None,
+    })
+
+@role_required(CustomUser.Role.ADMIN)
+def fee_plan_edit(request, plan_id):
+    plan = get_object_or_404(StudentFeePlan.objects.select_related("student__user"), pk=plan_id)
+    if request.method == "POST":
+        form = FeePlanCreateForStudentForm(request.POST, instance=plan)
+        if form.is_valid():
+            form.save()
+            messages.success(
+                request,
+                "Fee plan updated. Click 'Generate / Update Installments' if you changed amount, months, or start date.",
+            )
+            return redirect("adminportal:fee_plan_detail", plan_id=plan.id)
+    else:
+        form = FeePlanCreateForStudentForm(instance=plan)
+    return render(request, "adminportal/student_part/fees/fee_plan_form.html", {
+        "form": form,
+        "creating_for_student": None,
+        "editing_plan": plan,
+    })
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def fee_plan_delete(request, plan_id):
+    plan = get_object_or_404(StudentFeePlan, pk=plan_id)
+    plan.delete()
+    messages.success(request, "Fee plan deleted.")
+    return redirect("adminportal:fee_plan_list")
 
 @role_required(CustomUser.Role.ADMIN)
 def fee_plan_detail(request, plan_id):
@@ -687,3 +965,83 @@ def installment_toggle_paid(request, pk):
     inst.save(update_fields=["is_paid", "paid_date"])
     messages.success(request, f"Installment #{inst.sequence_no} is now {'PAID' if inst.is_paid else 'UNPAID'}.")
     return redirect("adminportal:fee_plan_detail", plan_id=inst.plan_id)
+
+
+# ---------- TIMETABLE MANAGEMENT ----------
+@role_required(CustomUser.Role.ADMIN)
+def timetable_list(request):
+    classgroup_id = _parse_int(request.GET.get("classgroup"))
+    day_val = _parse_int(request.GET.get("day"))
+    if day_val is not None and day_val not in TimetableSlot.DayOfWeek.values:
+        day_val = None
+
+    slots = (
+        TimetableSlot.objects
+        .select_related("class_group__course", "subject", "lecturer__user")
+        .order_by("day_of_week", "start_time", "class_group__name", "id")
+    )
+    if classgroup_id is not None:
+        slots = slots.filter(class_group_id=classgroup_id)
+    if day_val is not None:
+        slots = slots.filter(day_of_week=day_val)
+
+    page_obj = paginate_queryset(request, slots)
+    return render(request, "adminportal/timetable_part/timetable_list.html", {
+        "slots": page_obj,
+        "page_obj": page_obj,
+        "classgroups": ClassGroup.objects.select_related("course").order_by("course__code", "name"),
+        "days": TimetableSlot.DayOfWeek.choices,
+        "selected_classgroup": str(classgroup_id) if classgroup_id is not None else "",
+        "selected_day": str(day_val) if day_val is not None else "",
+    })
+
+
+@role_required(CustomUser.Role.ADMIN)
+def add_timetable_slot(request):
+    initial = {}
+    cg_id = _parse_int(request.GET.get("classgroup"))
+    if cg_id is not None:
+        cg = ClassGroup.objects.filter(pk=cg_id).first()
+        if cg:
+            initial["class_group"] = cg
+
+    if request.method == "POST":
+        form = TimetableSlotForm(request.POST)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Timetable slot added successfully.")
+            return redirect("adminportal:timetable_list")
+    else:
+        form = TimetableSlotForm(initial=initial)
+
+    return render(request, "adminportal/timetable_part/timetable_form.html", {
+        "form": form,
+        "editing_slot": None,
+    })
+
+
+@role_required(CustomUser.Role.ADMIN)
+def edit_timetable_slot(request, pk):
+    slot = get_object_or_404(TimetableSlot, pk=pk)
+    if request.method == "POST":
+        form = TimetableSlotForm(request.POST, instance=slot)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Timetable slot updated successfully.")
+            return redirect("adminportal:timetable_list")
+    else:
+        form = TimetableSlotForm(instance=slot)
+
+    return render(request, "adminportal/timetable_part/timetable_form.html", {
+        "form": form,
+        "editing_slot": slot,
+    })
+
+
+@require_POST
+@role_required(CustomUser.Role.ADMIN)
+def delete_timetable_slot(request, pk):
+    slot = get_object_or_404(TimetableSlot, pk=pk)
+    slot.delete()
+    messages.success(request, "Timetable slot deleted.")
+    return redirect("adminportal:timetable_list")

@@ -4,6 +4,7 @@ from .models import (
     Lecturer, Student, Course, Subject, ClassGroup,
     Enrollment, Attendance,
     StudentAchievement, DisciplinaryAction, Department, Parent, StudentFeePlan, StudentFeeInstallment,
+    Assessment, Grade, TimetableSlot, Announcement,
 )
 
 
@@ -149,3 +150,31 @@ class StudentFeePlanAdmin(admin.ModelAdmin):
         for plan in queryset:
             total_affected += plan.ensure_installments()
         self.message_user(request, f"Installments generated/updated for {queryset.count()} plan(s). ({total_affected} rows affected)")
+
+
+@admin.register(Assessment)
+class AssessmentAdmin(admin.ModelAdmin):
+    list_display = ("title", "subject", "class_group", "assessment_type", "max_score", "weight", "date")
+    list_filter = ("assessment_type", "class_group", "subject")
+    search_fields = ("title", "subject__name", "subject__code", "class_group__name")
+
+
+@admin.register(Grade)
+class GradeAdmin(admin.ModelAdmin):
+    list_display = ("student", "assessment", "score", "updated_at")
+    list_filter = ("assessment__class_group", "assessment__subject")
+    search_fields = ("student__user__full_name", "student__user__email", "assessment__title")
+
+
+@admin.register(TimetableSlot)
+class TimetableSlotAdmin(admin.ModelAdmin):
+    list_display = ("class_group", "subject", "lecturer", "day_of_week", "start_time", "end_time", "room")
+    list_filter = ("day_of_week", "class_group", "subject")
+    search_fields = ("class_group__name", "subject__name", "room")
+
+
+@admin.register(Announcement)
+class AnnouncementAdmin(admin.ModelAdmin):
+    list_display = ("title", "audience", "class_group", "author", "is_pinned", "created_at")
+    list_filter = ("audience", "is_pinned", "created_at")
+    search_fields = ("title", "body")

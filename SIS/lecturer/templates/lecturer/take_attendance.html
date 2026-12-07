@@ -99,6 +99,8 @@
             <th class="p-3">#</th>
             <th class="p-3">Student</th>
             <th class="p-3 text-center">Present</th>
+            <th class="p-3 text-center">Late</th>
+            <th class="p-3 text-center">Excused</th>
             <th class="p-3 text-center">Absent</th>
             <th class="p-3 text-center">Remarks</th>
           </tr>
@@ -146,7 +148,7 @@
             {% endfor %}
           {% else %}
             <tr>
-              <td colspan="5" class="text-center text-gray-300 p-6">No students found for this class.</td>
+              <td colspan="7" class="text-center text-gray-300 p-6">No students found for this class.</td>
             </tr>
           {% endif %}
         </tbody>

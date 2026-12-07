@@ -266,3 +266,213 @@ class LecturerPortalTests(TestCase):
         notes = [r[6] for r in rows[1:] if r[6]]
         self.assertIn("'=HYPERLINK(\"http://evil.example\")", notes)
 
+    def test_bulk_attendance_late_excused_and_wired_lecturer_links(self):
+        self.client.force_login(self.lec_a_user)
+
+        # Bulk attendance accepts late and excused statuses
+        for day, status in ((date(2026, 5, 11), "late"), (date(2026, 5, 12), "excused")):
+            resp = self.client.post(reverse("lecturer:attendance_list"), {
+                "classgroup": self.cg_a.id,
+                "date": day.isoformat(),
+                "session": "morning",
+                "save_attendance": "1",
+                f"status_{self.enr_a.id}": status,
+                f"remarks_{self.enr_a.id}": f"Marked {status}",
+            })
+            self.assertEqual(resp.status_code, 302)
+            rec = Attendance.objects.get(enrollment=self.enr_a, date=day, session="morning")
+            self.assertEqual(rec.status, status)
+
+        # Dashboard exposes Message Student form and Class Attendance Summary link
+        dash = self.client.get(reverse("dashboard:main_dashboard"))
+        self.assertContains(dash, reverse("lecturer:send_message"))
+        self.assertContains(dash, reverse("lecturer:class_attendance", args=[self.cg_a.id]))
+
+        # class_attendance links to mark_individual_attendance
+        summary_resp = self.client.get(reverse("lecturer:class_attendance", args=[self.cg_a.id]))
+        self.assertContains(summary_resp, reverse("lecturer:mark_individual_attendance", args=[self.enr_a.id]))
+
+        # student_full_details links to send_message & parent_update, and send_message respects safe next
+        details_url = reverse("lecturer:student_full_details", args=[self.stu_a.id])
+        details_resp = self.client.get(details_url)
+        self.assertContains(details_resp, reverse("lecturer:send_message"))
+        self.assertContains(details_resp, reverse("dashboard:parent_update", args=[self.parent.pk]))
+
+        msg_resp = self.client.post(reverse("lecturer:send_message"), {
+            "student_email": self.stu_a_user.email,
+            "message": "Check your assignment",
+            "next": details_url,
+        })
+        self.assertRedirects(msg_resp, details_url)
+
+        # External next URL is ignored
+        evil_resp = self.client.post(reverse("lecturer:send_message"), {
+            "student_email": self.stu_a_user.email,
+            "message": "Safe redirect test",
+            "next": "https://evil.example/phish",
+        })
+        self.assertRedirects(evil_resp, reverse("dashboard:main_dashboard"))
+
+    def test_achievement_and_disciplinary_edit_delete_and_idor(self):
+        ach = StudentAchievement.objects.create(
+            student=self.stu_a,
+            title="Best Project",
+            description="Original",
+            date_awarded=date(2026, 5, 1),
+        )
+        disc = DisciplinaryAction.objects.create(
+            student=self.stu_a,
+            action="Verbal Warning",
+            description="Late",
+            date=date(2026, 5, 2),
+        )
+
+        # Unassigned Lecturer B is blocked (403)
+        self.client.force_login(self.lec_b_user)
+        for url in (
+            reverse("lecturer:edit_student_achievement", args=[self.stu_a.id, ach.id]),
+            reverse("lecturer:edit_disciplinary_action", args=[self.stu_a.id, disc.id]),
+        ):
+            self.assertEqual(self.client.get(url).status_code, 403)
+        for url in (
+            reverse("lecturer:delete_student_achievement", args=[self.stu_a.id, ach.id]),
+            reverse("lecturer:delete_disciplinary_action", args=[self.stu_a.id, disc.id]),
+        ):
+            self.assertEqual(self.client.post(url).status_code, 403)
+
+        # Assigned Lecturer A can edit and delete both
+        self.client.force_login(self.lec_a_user)
+
+        edit_ach_url = reverse("lecturer:edit_student_achievement", args=[self.stu_a.id, ach.id])
+        self.assertEqual(self.client.get(edit_ach_url).status_code, 200)
+        self.assertRedirects(
+            self.client.post(edit_ach_url, {
+                "title": "Best FYP Project",
+                "description": "Updated",
+                "date_awarded": "2026-05-03",
+            }),
+            reverse("lecturer:student_achievements", args=[self.stu_a.id]),
+        )
+        ach.refresh_from_db()
+        self.assertEqual(ach.title, "Best FYP Project")
+
+        del_ach_url = reverse("lecturer:delete_student_achievement", args=[self.stu_a.id, ach.id])
+        self.assertEqual(self.client.get(del_ach_url).status_code, 405)
+        self.assertRedirects(
+            self.client.post(del_ach_url),
+            reverse("lecturer:student_achievements", args=[self.stu_a.id]),
+        )
+        self.assertFalse(StudentAchievement.objects.filter(pk=ach.id).exists())
+
+        # Disciplinary list renders fixed student name and back link
+        disc_list_resp = self.client.get(reverse("lecturer:student_disciplinary_actions", args=[self.stu_a.id]))
+        self.assertEqual(disc_list_resp.status_code, 200)
+        self.assertContains(disc_list_resp, "Student A")
+        self.assertContains(disc_list_resp, reverse("lecturer:student_full_details", args=[self.stu_a.id]))
+
+        edit_disc_url = reverse("lecturer:edit_disciplinary_action", args=[self.stu_a.id, disc.id])
+        self.assertEqual(self.client.get(edit_disc_url).status_code, 200)
+        self.assertRedirects(
+            self.client.post(edit_disc_url, {
+                "action": "Written Warning",
+                "description": "Updated reason",
+                "date": "2026-05-04",
+            }),
+            reverse("lecturer:student_disciplinary_actions", args=[self.stu_a.id]),
+        )
+        disc.refresh_from_db()
+        self.assertEqual(disc.action, "Written Warning")
+
+        del_disc_url = reverse("lecturer:delete_disciplinary_action", args=[self.stu_a.id, disc.id])
+        self.assertEqual(self.client.get(del_disc_url).status_code, 405)
+        self.assertRedirects(
+            self.client.post(del_disc_url),
+            reverse("lecturer:student_disciplinary_actions", args=[self.stu_a.id]),
+        )
+        self.assertFalse(DisciplinaryAction.objects.filter(pk=disc.id).exists())
+
+    def test_assessments_grading_csv_export_timetable_and_idor(self):
+        import csv
+        import io
+        from datetime import time
+        from decimal import Decimal
+        from core.models import Assessment, Grade, Subject, TimetableSlot
+
+        subj = Subject.objects.create(course=self.course, name="Software Design", code="SE201A")
+        assess_url = reverse("lecturer:classgroup_assessments", args=[self.cg_a.id])
+
+        # Assigned Lecturer A creates an assessment
+        self.client.force_login(self.lec_a_user)
+        self.assertEqual(self.client.get(assess_url).status_code, 200)
+        create_resp = self.client.post(assess_url, {
+            "subject": subj.id,
+            "title": "Midterm Test",
+            "assessment_type": Assessment.Type.EXAM,
+            "max_score": "100.00",
+            "weight": "40.00",
+            "date": "2026-05-15",
+        })
+        assessment = Assessment.objects.get(class_group=self.cg_a, title="Midterm Test")
+        grade_url = reverse("lecturer:grade_assessment", args=[assessment.id])
+        export_url = reverse("lecturer:export_assessment_grades", args=[assessment.id])
+        delete_url = reverse("lecturer:delete_assessment", args=[assessment.id])
+        self.assertRedirects(create_resp, grade_url)
+
+        # Unassigned Lecturer B is blocked across all assessment routes (IDOR)
+        self.client.force_login(self.lec_b_user)
+        for url in (assess_url, grade_url, export_url):
+            self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(grade_url, {f"score_{self.stu_a.id}": "80"}).status_code, 403)
+        self.assertEqual(self.client.post(delete_url).status_code, 403)
+
+        # Lecturer A: out-of-range score rejected without saving
+        self.client.force_login(self.lec_a_user)
+        bad_grade = self.client.post(grade_url, {
+            f"score_{self.stu_a.id}": "150",
+            f"remarks_{self.stu_a.id}": "Too high",
+        })
+        self.assertEqual(bad_grade.status_code, 200)
+        self.assertFalse(Grade.objects.filter(assessment=assessment, student=self.stu_a).exists())
+
+        # Valid score + formula remark saved cleanly
+        ok_grade = self.client.post(grade_url, {
+            f"score_{self.stu_a.id}": "85.5",
+            f"remarks_{self.stu_a.id}": "=CMD('calc')",
+        })
+        self.assertRedirects(ok_grade, grade_url)
+        grade = Grade.objects.get(assessment=assessment, student=self.stu_a)
+        self.assertEqual(grade.score, Decimal("85.50"))
+        self.assertEqual(grade.letter_grade, "A")
+
+        # CSV export sanitizes formula payloads
+        csv_resp = self.client.get(export_url)
+        self.assertEqual(csv_resp.status_code, 200)
+        rows = list(csv.reader(io.StringIO(csv_resp.content.decode("utf-8"))))
+        self.assertEqual(rows[1][2], "85.50")
+        self.assertEqual(rows[1][5], "A")
+        self.assertEqual(rows[1][6], "'=CMD('calc')")
+
+        # Lecturer timetable displays scheduled slot
+        TimetableSlot.objects.create(
+            class_group=self.cg_a,
+            subject=subj,
+            lecturer=self.lec_a,
+            day_of_week=TimetableSlot.DayOfWeek.MONDAY,
+            start_time=time(10, 0),
+            end_time=time(12, 0),
+            room="Hall 2",
+        )
+        tt_resp = self.client.get(reverse("lecturer:timetable"))
+        self.assertEqual(tt_resp.status_code, 200)
+        self.assertContains(tt_resp, "SE201A")
+        self.assertContains(tt_resp, "Hall 2")
+
+        # Dashboard exposes Grades and My Timetable links
+        dash_resp = self.client.get(reverse("dashboard:main_dashboard"))
+        self.assertContains(dash_resp, assess_url)
+        self.assertContains(dash_resp, reverse("lecturer:timetable"))
+
+        # Delete assessment requires POST
+        self.assertEqual(self.client.get(delete_url).status_code, 405)
+        self.assertRedirects(self.client.post(delete_url), assess_url)
+        self.assertFalse(Assessment.objects.filter(pk=assessment.id).exists())

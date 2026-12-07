@@ -135,3 +135,125 @@ class DashboardAndProfileTests(TestCase):
         self.assertRedirects(post_resp, reverse("dashboard:profile"))
         self.parent.refresh_from_db()
         self.assertEqual(self.parent.full_name, "Encik Rahim Updated")
+
+    def test_parent_update_safe_next_and_password_change_done_template(self):
+        self.client.force_login(self.lec_user)
+        safe_next = reverse("lecturer:manage_parents", args=[self.stu.id])
+        url = reverse("dashboard:parent_update", args=[self.parent.pk])
+
+        post_safe = self.client.post(url, {
+            "full_name": "Encik Rahim Next",
+            "phone_number": "013-8880000",
+            "roles": "father",
+            "next": safe_next,
+        })
+        self.assertRedirects(post_safe, safe_next)
+
+        post_evil = self.client.post(url, {
+            "full_name": "Encik Rahim Evil",
+            "phone_number": "013-8880000",
+            "roles": "father",
+            "next": "https://evil.example/bounce",
+        })
+        self.assertRedirects(post_evil, reverse("dashboard:profile"))
+
+        # Branded password_change_done renders with SIS topbar and dashboard link
+        done_resp = self.client.get(reverse("password_change_done"))
+        self.assertEqual(done_resp.status_code, 200)
+        self.assertContains(done_resp, "Password Changed Successfully")
+        self.assertContains(done_resp, reverse("dashboard:main_dashboard"))
+
+    def test_announcements_visibility_posting_notifications_and_deletion(self):
+        from core.models import Announcement
+        from notifications.models import Notification
+
+        list_url = reverse("dashboard:announcements")
+        create_url = reverse("dashboard:announcement_create")
+
+        # Student cannot post announcements
+        self.client.force_login(self.stu_user)
+        self.assertEqual(self.client.get(create_url).status_code, 403)
+        self.assertEqual(self.client.post(create_url, {"title": "Hack", "body": "Nope"}).status_code, 403)
+
+        # Admin publishes pinned campus-wide announcement + lecturer-only announcement
+        self.client.force_login(self.admin_user)
+        self.assertEqual(self.client.get(create_url).status_code, 200)
+        resp_all = self.client.post(create_url, {
+            "title": "Orientation Week",
+            "body": "Starts Monday 9am.",
+            "audience": Announcement.Audience.ALL,
+            "is_pinned": "on",
+            "send_notifications": "on",
+        })
+        self.assertRedirects(resp_all, list_url)
+        ann_all = Announcement.objects.get(title="Orientation Week")
+        self.assertTrue(ann_all.is_pinned)
+        # All 3 other active users (lec, other_lec, stu) received notification, admin did not
+        self.assertEqual(Notification.objects.count(), 3)
+        self.assertFalse(Notification.objects.filter(recipient=self.admin_user).exists())
+
+        self.client.post(create_url, {
+            "title": "Lecturers Briefing",
+            "body": "Staff room at 3pm.",
+            "audience": Announcement.Audience.LECTURERS,
+        })
+
+        # Unassigned lecturer cannot post to self.cg
+        self.client.force_login(self.other_lec_user)
+        bad_lec_post = self.client.post(create_url, {
+            "title": "Unauthorized Class Notice",
+            "body": "Should fail",
+            "audience": Announcement.Audience.CLASS_GROUP,
+            "class_group": self.cg.id,
+        })
+        self.assertIn(bad_lec_post.status_code, (200, 403))
+        self.assertFalse(Announcement.objects.filter(title="Unauthorized Class Notice").exists())
+
+        # Assigned lecturer posts class-group notice (is_pinned forced False, student notified)
+        self.client.force_login(self.lec_user)
+        self.assertEqual(self.client.get(create_url).status_code, 200)
+        resp_cg = self.client.post(create_url, {
+            "title": "Physics Lab Reminder",
+            "body": "Bring lab coat.",
+            "audience": Announcement.Audience.CLASS_GROUP,
+            "class_group": self.cg.id,
+            "is_pinned": "on",
+            "send_notifications": "on",
+        })
+        self.assertRedirects(resp_cg, list_url)
+        ann_cg = Announcement.objects.get(title="Physics Lab Reminder")
+        self.assertFalse(ann_cg.is_pinned)
+        self.assertEqual(Notification.objects.filter(recipient=self.stu_user).count(), 2)
+
+        # Student sees ALL and assigned CLASS_GROUP announcements, but NOT LECTURERS-only
+        self.client.force_login(self.stu_user)
+        stu_list = self.client.get(list_url)
+        self.assertEqual(stu_list.status_code, 200)
+        self.assertContains(stu_list, "Orientation Week")
+        self.assertContains(stu_list, "Physics Lab Reminder")
+        self.assertNotContains(stu_list, "Lecturers Briefing")
+
+        # Dashboard renders Latest Announcements for all roles
+        for user in (self.admin_user, self.lec_user, self.stu_user):
+            self.client.force_login(user)
+            dash = self.client.get(reverse("dashboard:main_dashboard"))
+            self.assertContains(dash, "Orientation Week")
+            self.assertContains(dash, list_url)
+
+        # Deletion rules: GET -> 405; non-author non-admin -> 403; author deletes own; admin deletes any
+        del_cg_url = reverse("dashboard:announcement_delete", args=[ann_cg.id])
+        self.client.force_login(self.stu_user)
+        self.assertEqual(self.client.get(del_cg_url).status_code, 405)
+        self.assertEqual(self.client.post(del_cg_url).status_code, 403)
+
+        self.client.force_login(self.other_lec_user)
+        self.assertEqual(self.client.post(del_cg_url).status_code, 403)
+
+        self.client.force_login(self.lec_user)
+        self.assertRedirects(self.client.post(del_cg_url), list_url)
+        self.assertFalse(Announcement.objects.filter(pk=ann_cg.id).exists())
+
+        del_all_url = reverse("dashboard:announcement_delete", args=[ann_all.id])
+        self.client.force_login(self.admin_user)
+        self.assertRedirects(self.client.post(del_all_url), list_url)
+        self.assertFalse(Announcement.objects.filter(pk=ann_all.id).exists())
