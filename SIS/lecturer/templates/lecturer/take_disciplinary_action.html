@@ -7,8 +7,8 @@
 <div class="max-w-xl mx-auto mt-14 bg-white/10 rounded-2xl p-10 border border-white/20 shadow-xl">
   <h1 class="text-2xl font-extrabold text-red-400 mb-6 text-center">Take Disciplinary Action</h1>
   <div class="mb-7 flex items-center gap-4 justify-center">
-    {% if student.profile_picture %}
-      <img src="{{ student.profile_picture.url }}" class="w-16 h-16 rounded-full border-2 border-white/30 object-cover" />
+    {% if student.user.profile_picture %}
+      <img src="{{ student.user.profile_picture.url }}" class="w-16 h-16 rounded-full border-2 border-white/30 object-cover" />
     {% else %}
       <div class="w-16 h-16 rounded-full bg-gradient-to-br from-blue-600 to-purple-600 flex items-center justify-center border-2 border-white/30 text-white text-2xl font-bold">
         {{ student.user.get_full_name|first|default:"?" }}
@@ -38,7 +38,7 @@
     <button type="submit" class="w-full py-3 mt-4 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-lg transition text-lg">
       Submit Disciplinary Action
     </button>
-    <a href="{% url 'lecturer:student_full_details' student.user.id %}" class="block text-center mt-3 text-blue-300 hover:underline">
+    <a href="{% url 'lecturer:student_full_details' student.id %}" class="block text-center mt-3 text-blue-300 hover:underline">
       Cancel
     </a>
   </form>

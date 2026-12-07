@@ -12,10 +12,7 @@
     <ul class="mt-4 divide-y divide-white/10">
       {% for s in classmates %}
         <li class="py-3 flex items-center gap-3">
-          {% if s.profile_picture %}
-            <img src="{{ s.profile_picture.url }}" alt="{{ s.user.get_full_name|default:'Student' }}"
-                 class="w-10 h-10 rounded-full object-cover border border-white/20" loading="lazy">
-          {% elif s.user.profile_picture %}
+          {% if s.user.profile_picture %}
             <img src="{{ s.user.profile_picture.url }}" alt="{{ s.user.get_full_name|default:'Student' }}"
                  class="w-10 h-10 rounded-full object-cover border border-white/20" loading="lazy">
           {% else %}

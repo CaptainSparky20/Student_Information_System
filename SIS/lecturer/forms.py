@@ -1,51 +1,12 @@
 from django import forms
-from accounts.models import CustomUser
-from core.models import Course, Student, Enrollment, DisciplinaryAction , Course, ClassGroup
+from core.models import (
+    Attendance,
+    ClassGroup,
+    DisciplinaryAction,
+    Enrollment,
+    StudentAchievement,
+)
 
-# ---------- Lecturer Login Form ----------
-class LecturerLoginForm(forms.Form):
-    email = forms.EmailField(
-        widget=forms.EmailInput(attrs={
-            'class': 'w-full border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600',
-            'placeholder': 'Enter your email',
-        }),
-        label="Email"
-    )
-    password = forms.CharField(
-        widget=forms.PasswordInput(attrs={
-            'class': 'w-full border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600',
-            'placeholder': 'Enter your password',
-        }),
-        label="Password"
-    )
-
-# ---------- Lecturer Profile Update Form ----------
-class LecturerProfileUpdateForm(forms.ModelForm):
-    class Meta:
-        model = CustomUser
-        fields = ['full_name', 'short_name', 'department', 'phone_number', 'address']
-        widgets = {
-            'full_name': forms.TextInput(attrs={
-                'class': 'w-full border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600',
-                'placeholder': 'Enter your full name',
-            }),
-            'short_name': forms.TextInput(attrs={
-                'class': 'w-full border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600',
-                'placeholder': 'Enter your short name (e.g. Ali)',
-            }),
-            'department': forms.Select(attrs={
-                'class': 'w-full border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600',
-            }),
-            'phone_number': forms.TextInput(attrs={
-                'class': 'w-full border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600',
-                'placeholder': 'Enter your phone number',
-            }),
-            'address': forms.Textarea(attrs={
-                'class': 'w-full border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600',
-                'placeholder': 'Enter your address',
-                'rows': 3,
-            }),
-        }
 
 # ---------- Attendance Form ----------
 class AttendanceForm(forms.Form):
@@ -60,13 +21,16 @@ class AttendanceForm(forms.Form):
         }),
         label="Date"
     )
+    session = forms.ChoiceField(
+        choices=Attendance.SESSION_CHOICES,
+        initial='morning',
+        widget=forms.Select(attrs={
+            'class': 'w-full border border-gray-300 rounded px-4 py-2 bg-white text-black'
+        }),
+        label="Session"
+    )
     status = forms.ChoiceField(
-        choices=[
-            ('present', 'Present'),
-            ('absent', 'Absent'),
-            ('late', 'Late'),
-            ('excused', 'Excused'),
-        ],
+        choices=Attendance.STATUS_CHOICES,
         widget=forms.RadioSelect,
         label="Status"
     )
@@ -78,6 +42,7 @@ class AttendanceForm(forms.Form):
         }),
         label="Remarks"
     )
+
 
 # ---------- Message Form ----------
 class MessageForm(forms.Form):
@@ -97,6 +62,7 @@ class MessageForm(forms.Form):
         label="Message"
     )
 
+
 # ---------- Attendance History Filter Form ----------
 class AttendanceHistoryFilterForm(forms.Form):
     class_group = forms.ModelChoiceField(
@@ -115,6 +81,7 @@ class AttendanceHistoryFilterForm(forms.Form):
         super().__init__(*args, **kwargs)
         if classgroups is not None:
             self.fields['class_group'].queryset = classgroups
+
 
 # ---------- Disciplinary Action Form ----------
 class DisciplinaryActionForm(forms.ModelForm):
@@ -140,11 +107,7 @@ class DisciplinaryActionForm(forms.ModelForm):
         }
 
 
-
 # ---------- Student Achievement Form ----------
-from django import forms
-from core.models import StudentAchievement
-
 class StudentAchievementForm(forms.ModelForm):
     class Meta:
         model = StudentAchievement
@@ -152,16 +115,4 @@ class StudentAchievementForm(forms.ModelForm):
         widgets = {
             'date_awarded': forms.DateInput(attrs={'type': 'date'}),
             'description': forms.Textarea(attrs={'rows': 3, 'placeholder': 'Describe the achievement...'}),
-        }
-
-# ---------- Emergency Contact Form ----------
-
-class EmergencyContactForm(forms.ModelForm):
-    class Meta:
-        model = Student
-        fields = ['emergency_name', 'emergency_relation', 'emergency_phone']
-        widgets = {
-            'emergency_name': forms.TextInput(attrs={'placeholder': 'e.g. Ali bin Abu'}),
-            'emergency_relation': forms.TextInput(attrs={'placeholder': 'e.g. Father / Mother / Guardian'}),
-            'emergency_phone': forms.TextInput(attrs={'placeholder': 'e.g. 012-3456789'}),
         }

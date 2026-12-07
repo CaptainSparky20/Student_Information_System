@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{% block title %}My Site{% endblock %}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="{% static 'css/tailwind.css' %}" />
   {% block extra_head %}{% endblock %}
 
   <style>
@@ -55,7 +55,8 @@
 
   <!-- Footer -->
   <footer class="mt-8 w-full max-w-6xl text-center text-gray-300 text-sm font-medium select-none py-4">
-    &copy; {{ now|date:"Y" }} FYP Project CS4D
+    &copy; {% now "Y" %} FYP Project CS4D
   </footer>
+  {% block extra_js %}{% endblock %}
 </body>
 </html>

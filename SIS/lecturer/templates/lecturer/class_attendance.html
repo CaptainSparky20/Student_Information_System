@@ -14,7 +14,7 @@
       </div>
     </div>
     <div class="mt-4 md:mt-0 flex gap-2 justify-end">
-      <a href="{% url 'lecturer:export_class_attendance' classgroup.id %}" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition shadow">
+      <a href="{% url 'lecturer:export_attendance' %}?classgroup={{ classgroup.id }}&period=all" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition shadow">
         Export CSV
       </a>
     </div>
@@ -36,9 +36,9 @@
         {% for row in enrollments %}
         <tr class="border-t border-white/10">
           <td class="p-4 text-white">{{ forloop.counter }}</td>
-          <td class="p-4 flex items-center gap-3">
-            {% if row.user.student.profile_picture %}
-              <img src="{{ row.user.student.profile_picture.url }}" alt="Profile"
+          <td class="p-4 flex items-center gap-3 text-white">
+            {% if row.user.profile_picture %}
+              <img src="{{ row.user.profile_picture.url }}" alt="Profile"
                 class="w-9 h-9 rounded-full object-cover border-2 border-white/20 shadow" />
             {% else %}
               <div class="w-9 h-9 rounded-full bg-gradient-to-br from-blue-600 to-purple-600 flex items-center justify-center border-2 border-white/20 text-white font-bold">

@@ -4,22 +4,8 @@
 {% block title %}Take Attendance{% endblock %}
 
 {% block content_inner %}
-{% if messages %}
-  <div id="msg-confirm" class="mb-6">
-    {% for message in messages %}
-      <div class="bg-emerald-600/90 text-white rounded-lg shadow p-4 flex items-center justify-between animate-fade-in">
-        <span>{{ message }}</span>
-        <button onclick="this.parentElement.style.display='none'" class="ml-4 text-xl font-bold leading-none" aria-label="Close">&times;</button>
-      </div>
-    {% endfor %}
-  </div>
-  <script>
-    setTimeout(() => {const msg=document.getElementById("msg-confirm");if(msg)msg.style.display='none';},3500);
-  </script>
-{% endif %}
-
 <div class="max-w-6xl mx-auto bg-white/10 backdrop-blur-2xl rounded-2xl shadow-2xl p-8 border border-white/30 mb-8 transition-all">
-  <div class="mb-6 flex flex-col gap-2">
+  <div class="mb-6 flex flex-col gap-3">
     <h2 class="text-3xl font-extrabold text-white tracking-tight flex items-center gap-3">
       <svg class="w-8 h-8 text-emerald-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-width="2" d="M5 13l4 4L19 7"/>
@@ -27,13 +13,31 @@
       Take Attendance
     </h2>
     <div class="flex flex-wrap items-center gap-4">
-      <span class="bg-blue-800/80 text-blue-100 font-semibold text-base px-4 py-1 rounded-full shadow border border-blue-400 tracking-wider">
-        Class: {{ classgroup.name|default:"-" }}
-      </span>
+      {% if classgroups and classgroups|length > 1 %}
+        <form method="get" class="inline-flex items-center gap-2">
+          <input type="hidden" name="date" value="{{ selected_date|default:today }}">
+          <input type="hidden" name="session" value="{{ selected_session }}">
+          <label for="classgroup-select" class="text-blue-100 font-semibold text-sm">Class:</label>
+          <select id="classgroup-select" name="classgroup" onchange="this.form.submit()"
+                  class="rounded-full px-4 py-1.5 bg-blue-800/80 text-white font-semibold border border-blue-400 shadow focus:outline-none focus:ring-2 focus:ring-blue-400">
+            {% for cg in classgroups %}
+              <option value="{{ cg.id }}" {% if classgroup and cg.id == classgroup.id %}selected{% endif %}>
+                {{ cg.name }} ({{ cg.course.code }})
+              </option>
+            {% endfor %}
+          </select>
+        </form>
+      {% else %}
+        <span class="bg-blue-800/80 text-blue-100 font-semibold text-base px-4 py-1 rounded-full shadow border border-blue-400 tracking-wider">
+          Class: {{ classgroup.name|default:"-" }}
+        </span>
+      {% endif %}
+
+      {% if classgroup %}
       <!-- SESSION SEGMENTED TOGGLE -->
       <div class="flex ml-2 items-center gap-0.5 bg-slate-700/70 rounded-full p-1 shadow-inner border border-slate-500/40">
         {% for sess in session_list %}
-          <a href="?date={{ selected_date }}&session={{ sess }}"
+          <a href="?classgroup={{ classgroup.id }}&date={{ selected_date }}&session={{ sess }}"
             class="px-6 py-2 rounded-full font-semibold focus:outline-none focus:ring-2 transition text-base
                   {% if selected_session == sess %}
                     bg-indigo-400 text-white shadow font-bold
@@ -45,12 +49,16 @@
           </a>
         {% endfor %}
       </div>
+      {% endif %}
     </div>
   </div>
 
-  <form method="post">
-    {% csrf_token %}
-    <div class="flex flex-col sm:flex-row items-center mb-6 gap-4">
+  {% if classgroup %}
+  <!-- Separate GET filter bar so changing the date loads that date without overwriting attendance -->
+  <div class="flex flex-col sm:flex-row items-center mb-6 gap-4">
+    <form method="get" class="flex items-center gap-3">
+      <input type="hidden" name="classgroup" value="{{ classgroup.id }}">
+      <input type="hidden" name="session" value="{{ selected_session }}">
       <label for="attendance-date" class="text-white font-medium whitespace-nowrap">Attendance Date:</label>
       <input
         id="attendance-date"
@@ -62,20 +70,27 @@
         required
         onchange="this.form.submit()"
       />
-      <input type="hidden" name="session" value="{{ selected_session }}">
-      <input type="hidden" name="save_attendance" value="1">
-      <div class="relative w-full sm:w-80 ml-auto">
-        <span class="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-        </span>
-        <input
-          id="attendance-search"
-          type="text"
-          placeholder="Search student..."
-          class="bg-white/40 text-white placeholder:text-gray-300 rounded pl-10 pr-3 py-2 border border-white/30 focus:outline-none focus:ring-2 focus:ring-blue-500 w-full transition font-medium shadow backdrop-blur"
-        />
-      </div>
+    </form>
+
+    <div class="relative w-full sm:w-80 ml-auto">
+      <span class="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+      </span>
+      <input
+        id="attendance-search"
+        type="text"
+        placeholder="Search student..."
+        class="bg-white/40 text-white placeholder:text-gray-300 rounded pl-10 pr-3 py-2 border border-white/30 focus:outline-none focus:ring-2 focus:ring-blue-500 w-full transition font-medium shadow backdrop-blur"
+      />
     </div>
+  </div>
+
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="classgroup" value="{{ classgroup.id }}">
+    <input type="hidden" name="date" value="{{ selected_date|default:today }}">
+    <input type="hidden" name="session" value="{{ selected_session }}">
+    <input type="hidden" name="save_attendance" value="1">
 
     <div class="overflow-x-auto rounded-lg mt-4">
       <table class="w-full table-auto border-collapse bg-white/5 text-white">
@@ -95,22 +110,17 @@
                 <td class="p-3 text-center">{{ forloop.counter }}</td>
                 <td class="p-3">
                   <div class="flex items-center gap-3">
-                    {% with sp=enrollment.student.profile_picture up=enrollment.student.user.profile_picture %}
-                      {% if sp %}
-                        <img src="{{ sp.url }}" alt="{{ enrollment.student.user.full_name }} profile"
-                             class="w-9 h-9 rounded-full object-cover border-2 border-white/30 shadow-sm">
-                      {% elif up %}
-                        <img src="{{ up.url }}" alt="{{ enrollment.student.user.full_name }} profile"
-                             class="w-9 h-9 rounded-full object-cover border-2 border-white/30 shadow-sm">
-                      {% else %}
-                        <div class="w-9 h-9 rounded-full bg-gradient-to-br from-blue-600 to-purple-600
-                                    flex items-center justify-center border-2 border-white/30 text-white font-bold">
-                          {% with n=enrollment.student.user.full_name|default:enrollment.student.user.email %}
-                            {{ n|slice:":1" }}
-                          {% endwith %}
-                        </div>
-                      {% endif %}
-                    {% endwith %}
+                    {% if enrollment.student.user.profile_picture %}
+                      <img src="{{ enrollment.student.user.profile_picture.url }}" alt="{{ enrollment.student.user.full_name }} profile"
+                           class="w-9 h-9 rounded-full object-cover border-2 border-white/30 shadow-sm">
+                    {% else %}
+                      <div class="w-9 h-9 rounded-full bg-gradient-to-br from-blue-600 to-purple-600
+                                  flex items-center justify-center border-2 border-white/30 text-white font-bold">
+                        {% with n=enrollment.student.user.full_name|default:enrollment.student.user.email %}
+                          {{ n|slice:":1" }}
+                        {% endwith %}
+                      </div>
+                    {% endif %}
                     <span class="font-semibold">{{ enrollment.student.user.get_full_name }}</span>
                   </div>
                 </td>
@@ -149,7 +159,7 @@
         <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white px-8 py-3 rounded-lg font-semibold shadow transition-all duration-200">
           Save Attendance
         </button>
-        <a href="{% url 'lecturer:attendance_history' %}" class="inline-block text-blue-400 hover:underline text-base ml-4">
+        <a href="{% url 'lecturer:attendance_history' %}?classgroup={{ classgroup.id }}" class="inline-block text-blue-400 hover:underline text-base ml-4">
           View Past Attendance
         </a>
       </div>
@@ -160,16 +170,20 @@
     </div>
     {% endif %}
   </form>
+  {% endif %}
 </div>
 
 <script>
-  document.getElementById("attendance-search").addEventListener("keyup", function () {
-    let value = this.value.toLowerCase();
-    document.querySelectorAll("#attendance-tbody tr").forEach(function (row) {
-      let student = row.children[1].innerText.toLowerCase();
-      row.style.display = student.includes(value) ? "" : "none";
+  const searchInput = document.getElementById("attendance-search");
+  if (searchInput) {
+    searchInput.addEventListener("keyup", function () {
+      let value = this.value.toLowerCase();
+      document.querySelectorAll("#attendance-tbody tr").forEach(function (row) {
+        let student = row.children[1] ? row.children[1].innerText.toLowerCase() : "";
+        row.style.display = student.includes(value) ? "" : "none";
+      });
     });
-  });
+  }
   function markAll(status) {
     document.querySelectorAll('#attendance-tbody input[type="radio"][value="' + status + '"]').forEach(input => {
       input.checked = true;

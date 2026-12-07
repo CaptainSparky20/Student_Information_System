@@ -1,4 +1,4 @@
-﻿# ───── Python ────────────────────────────────────────────────
+# ───── Python ────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 *.so
@@ -29,13 +29,14 @@ db.sqlite3-journal
 .env.*
 .envrc
 
-# ───── Migrations (optional: keep only initial if needed) ─────
-**/migrations/*.py
-!**/migrations/__init__.py
+# ───── Migrations ────────────────────────────────────────────
+# Keep migration files tracked in git for reproducible schemas and Django tests.
 
 # ───── Static & Media ────────────────────────────────────────
-/staticfiles/           # Collected static (for prod)
-/media/                 # User uploads
+# Collected static (for prod)
+/staticfiles/
+# User uploads
+/media/
 /media/profile_pics/
 # ───── Node / Frontend (if used for Tailwind build) ──────────
 node_modules/

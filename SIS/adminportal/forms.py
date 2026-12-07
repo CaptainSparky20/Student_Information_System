@@ -1,4 +1,5 @@
 from django import forms
+from django.contrib.auth.password_validation import validate_password
 from accounts.models import CustomUser
 from core.models import (
     Department, Student, Course, ClassGroup, Lecturer, Subject,
@@ -24,7 +25,7 @@ class LecturerCreationForm(forms.ModelForm):
             'class': 'w-full border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600',
             'placeholder': 'Enter password'
         }),
-        required=False
+        required=True
     )
     confirm_password = forms.CharField(
         label="Confirm Password",
@@ -32,7 +33,7 @@ class LecturerCreationForm(forms.ModelForm):
             'class': 'w-full border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600',
             'placeholder': 'Re-enter password'
         }),
-        required=False
+        required=True
     )
     department = forms.ModelChoiceField(
         queryset=Department.objects.all(),
@@ -86,19 +87,31 @@ class LecturerCreationForm(forms.ModelForm):
             }),
         }
 
+    def clean_date_joined(self):
+        from datetime import datetime, time
+        from django.utils import timezone
+
+        value = self.cleaned_data.get('date_joined')
+        if value is not None:
+            return timezone.make_aware(datetime.combine(value, time.min))
+        return value
+
     def clean(self):
         cleaned_data = super().clean()
         password = cleaned_data.get('password')
         confirm_password = cleaned_data.get('confirm_password')
-        if password or confirm_password:
-            if password != confirm_password:
-                self.add_error('confirm_password', "Passwords do not match.")
+        if password and confirm_password and password != confirm_password:
+            self.add_error('confirm_password', "Passwords do not match.")
+        if password:
+            try:
+                validate_password(password)
+            except forms.ValidationError as exc:
+                self.add_error('password', exc)
         return cleaned_data
 
     def save(self, commit=True):
         user = super().save(commit=False)
-        password = self.cleaned_data.get("password") or "password123"
-        user.set_password(password)
+        user.set_password(self.cleaned_data["password"])
         user.role = CustomUser.Role.LECTURER
         if commit:
             user.save()
@@ -109,12 +122,15 @@ class LecturerCreationForm(forms.ModelForm):
 class StudentUpdateForm(forms.ModelForm):
     class Meta:
         model = CustomUser
-        fields = ['full_name', 'short_name', 'email', 'department']
+        fields = ['full_name', 'short_name', 'email', 'department', 'phone_number', 'address', 'profile_picture']
         widgets = {
             'full_name': forms.TextInput(attrs={'class': 'form-input'}),
             'short_name': forms.TextInput(attrs={'class': 'form-input'}),
             'email': forms.EmailInput(attrs={'class': 'form-input'}),
             'department': forms.Select(attrs=SELECT_WHITE_ATTRS),
+            'phone_number': forms.TextInput(attrs={'class': 'form-input'}),
+            'address': forms.Textarea(attrs={'class': 'form-textarea', 'rows': 2}),
+            'profile_picture': forms.FileInput(),
         }
 
 
@@ -122,11 +138,12 @@ class StudentUpdateForm(forms.ModelForm):
 class StudentProfileUpdateForm(forms.ModelForm):
     class Meta:
         model = Student
-        fields = ['phone_number', 'address', 'date_of_birth', 'profile_picture']
+        fields = ['date_of_birth', 'emergency_name', 'emergency_relation', 'emergency_phone']
         widgets = {
-            'phone_number': forms.TextInput(attrs={'class': 'form-input'}),
-            'address': forms.Textarea(attrs={'class': 'form-textarea'}),
             'date_of_birth': forms.DateInput(attrs={'type': 'date', 'class': 'form-input'}),
+            'emergency_name': forms.TextInput(attrs={'class': 'form-input'}),
+            'emergency_relation': forms.TextInput(attrs={'class': 'form-input'}),
+            'emergency_phone': forms.TextInput(attrs={'class': 'form-input'}),
         }
 
 
@@ -231,10 +248,10 @@ class AddStudentForm(forms.Form):
     password = forms.CharField(
         widget=forms.PasswordInput(attrs={
             'class': base_input_class,
-            'placeholder': 'Set a password (leave blank for default)'
+            'placeholder': 'Set a password'
         }),
         label="Password",
-        required=False
+        required=True
     )
     confirm_password = forms.CharField(
         widget=forms.PasswordInput(attrs={
@@ -242,7 +259,7 @@ class AddStudentForm(forms.Form):
             'placeholder': 'Re-enter password'
         }),
         label="Confirm Password",
-        required=False
+        required=True
     )
     department = forms.ModelChoiceField(
         queryset=Department.objects.all(),
@@ -311,9 +328,13 @@ class AddStudentForm(forms.Form):
         password = cleaned_data.get('password')
         confirm_password = cleaned_data.get('confirm_password')
 
-        if password or confirm_password:
-            if password != confirm_password:
-                self.add_error('confirm_password', "Passwords do not match.")
+        if password and confirm_password and password != confirm_password:
+            self.add_error('confirm_password', "Passwords do not match.")
+        if password:
+            try:
+                validate_password(password)
+            except forms.ValidationError as exc:
+                self.add_error('password', exc)
 
         return cleaned_data
 
@@ -418,6 +439,11 @@ class CustomUserCreationForm(forms.ModelForm):
         confirm_password = cleaned_data.get("confirm_password")
         if password and confirm_password and password != confirm_password:
             self.add_error('confirm_password', "Passwords do not match.")
+        if password:
+            try:
+                validate_password(password)
+            except forms.ValidationError as exc:
+                self.add_error('password', exc)
         return cleaned_data
 
     def save(self, commit=True):

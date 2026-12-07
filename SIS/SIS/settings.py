@@ -98,10 +98,19 @@ STATIC_ROOT = BASE_DIR / "staticfiles"                # collected static (prod)
 
 # ── Media (user uploads) ───────────────────────────────────────────────────────
 MEDIA_URL = "/media/"
-if os.environ.get("RENDER"):
+if os.environ.get("MEDIA_ROOT"):
+    MEDIA_ROOT = Path(os.environ["MEDIA_ROOT"])
+elif os.environ.get("RENDER"):
     MEDIA_ROOT = "/var/media"                         # attach Render disk here
 else:
     MEDIA_ROOT = BASE_DIR / "media"
+
+# Serve uploaded media from Django in local dev or single-host deploys (e.g.,
+# Render persistent disk). Set SERVE_MEDIA=False when using Nginx or S3/R2.
+SERVE_MEDIA = os.environ.get(
+    "SERVE_MEDIA",
+    "True" if (DEBUG or os.environ.get("RENDER")) else "False",
+).lower() == "true"
 
 # ── Storages (Django 5+) ───────────────────────────────────────────────────────
 # Provide BOTH 'default' (for MEDIA) and 'staticfiles' (for STATIC).

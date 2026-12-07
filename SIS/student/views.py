@@ -1,35 +1,37 @@
-from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib.auth.decorators import login_required
-from django.contrib import messages
+import calendar
+from collections import OrderedDict, defaultdict
+
+from django.db.models import Prefetch
+from django.shortcuts import get_object_or_404, render
+from django.utils import timezone
+
 from accounts.decorators import role_required
 from accounts.models import CustomUser
-from accounts.forms import StudentProfileUpdateForm
-from core.models import Enrollment, Attendance, Course, ClassGroup, Student, DisciplinaryAction, StudentAchievement, Subject, Lecturer
-from django.utils.dateparse import parse_date
-from django.utils import timezone
-from django.db.models import Prefetch
-import calendar
-from collections import defaultdict, OrderedDict
-from datetime import date
+from core.models import (
+    Attendance,
+    ClassGroup,
+    DisciplinaryAction,
+    Enrollment,
+    Lecturer,
+    Student,
+    StudentAchievement,
+)
 
 
 @role_required(CustomUser.Role.STUDENT)
 def class_overview(request):
     """Student view: show class meta, subjects, lecturers, and classmates."""
-    # student + class
     student = get_object_or_404(Student.objects.select_related("user"), user=request.user)
     class_group = student.class_group
 
-    # handle students without a class
     if not class_group:
         return render(request, "student/class_overview.html", {
             "class_group": None,
             "subjects": [],
-            "subj_to_lects": {},   # kept for compatibility
+            "subj_to_lects": {},
             "classmates": [],
         })
 
-    # subjects for this class' course, with lecturers+users prefetched
     subjects = []
     subj_to_lects = {}
     if class_group.course_id:
@@ -39,22 +41,21 @@ def class_overview(request):
             .prefetch_related(
                 Prefetch(
                     "lecturers",
-                    queryset=Lecturer.objects.select_related("user")
+                    queryset=Lecturer.objects.select_related("user__department"),
                 )
             )
             .all()
         )
-        # keep the mapping for compatibility, even though template can iterate directly
         for s in subjects:
             subj_to_lects[s.id] = list(s.lecturers.all())
 
-    # classmates (exclude self), bring along the linked user for names/emails/pictures
     classmates = (
         Student.objects
-        .filter(class_group=class_group)
+        .filter(class_groups=class_group)
         .exclude(pk=student.pk)
         .select_related("user")
         .order_by("user__full_name", "user__email")
+        .distinct()
     )
 
     context = {
@@ -65,31 +66,33 @@ def class_overview(request):
     }
     return render(request, "student/class_overview.html", context)
 
-@login_required
-def attendance_overview(request):
-    if not _require_student(request.user):
-        return redirect("accounts:login")
-    student = Student.objects.get(user=request.user)
-    enrollments = Enrollment.objects.filter(student=student).select_related("class_group")
 
-    # Per-enrollment attendance + overall average
+@role_required(CustomUser.Role.STUDENT)
+def attendance_overview(request):
+    student = get_object_or_404(Student, user=request.user)
+    enrollments = (
+        Enrollment.objects
+        .filter(student=student)
+        .select_related("class_group")
+        .prefetch_related("attendance_set")
+    )
+
     per_class = []
-    all_present, all_total = 0, 0
+    all_attended, all_total = 0, 0
     for enr in enrollments:
-        qs = Attendance.objects.filter(enrollment=enr)
-        total = qs.count()
-        present = qs.filter(status="present").count()
-        pct = round((present / total) * 100, 2) if total else 0.0
+        summary = Attendance.summarize(enr.attendance_set.all(), digits=1)
+        pct = summary["percentage"] if summary["percentage"] is not None else 0.0
         per_class.append({
             "class_group": enr.class_group,
-            "present": present,
-            "total": total,
+            "present": summary["attended"],
+            "total": summary["total"],
             "percentage": pct,
         })
-        all_present += present
-        all_total += total
+        all_attended += summary["attended"]
+        all_total += summary["total"]
 
-    avg_attendance = round((all_present / all_total) * 100, 2) if all_total else 0.0
+    avg_pct = Attendance.calculate_percentage(all_attended, all_total, digits=1)
+    avg_attendance = avg_pct if avg_pct is not None else 0.0
 
     context = {
         "student": student,
@@ -98,9 +101,10 @@ def attendance_overview(request):
     }
     return render(request, "student/attendance.html", context)
 
+
 @role_required(CustomUser.Role.STUDENT)
 def achievements_list(request):
-    student = Student.objects.get(user=request.user)
+    student = get_object_or_404(Student, user=request.user)
     achievements = StudentAchievement.objects.filter(student=student).order_by("-date_awarded")
     return render(request, "student/achievements.html", {
         "student": student,
@@ -108,9 +112,10 @@ def achievements_list(request):
         "total_achievements": achievements.count(),
     })
 
+
 @role_required(CustomUser.Role.STUDENT)
 def disciplinary_list(request):
-    student = Student.objects.get(user=request.user)
+    student = get_object_or_404(Student, user=request.user)
     actions = DisciplinaryAction.objects.filter(student=student).order_by("-date")
     return render(request, "student/disciplinary.html", {
         "student": student,
@@ -118,29 +123,28 @@ def disciplinary_list(request):
         "total_actions": actions.count(),
     })
 
+
 @role_required(CustomUser.Role.STUDENT)
 def attendance_detail(request, class_group_id):
-    # --- Who & where ---
     student = get_object_or_404(Student, user=request.user)
     class_group = get_object_or_404(ClassGroup, id=class_group_id)
     enrollment = get_object_or_404(Enrollment, student=student, class_group=class_group)
 
-    # --- Records (one per date+session) ---
     attendance_qs = (
         Attendance.objects
         .filter(enrollment=enrollment)
         .order_by("-date", "-session")
     )
+    records = list(attendance_qs)
 
-    # --- Quick stats ---
-    total_classes = attendance_qs.count()
-    absences = attendance_qs.filter(status="absent").count()
-    attended_classes = total_classes - absences  # treat non-absent as attended
-    attendance_percentage = round((attended_classes / total_classes) * 100, 1) if total_classes else 0
+    summary = Attendance.summarize(records, digits=1)
+    total_classes = summary["total"]
+    absences = summary["absent"]
+    attended_classes = summary["attended"]
+    attendance_percentage = summary["percentage"] if summary["percentage"] is not None else 0
 
-    # --- Table rows: combine AM/PM into one row per date ---
-    daily_map = OrderedDict()  # {date: {"date": d, "morning": Attendance|None, "evening": Attendance|None}}
-    for rec in attendance_qs:
+    daily_map = OrderedDict()
+    for rec in records:
         d = rec.date
         if d not in daily_map:
             daily_map[d] = {"date": d, "morning": None, "evening": None}
@@ -148,27 +152,31 @@ def attendance_detail(request, class_group_id):
             daily_map[d]["morning"] = rec
         elif rec.session == "evening":
             daily_map[d]["evening"] = rec
-    daily_rows = list(daily_map.values())  # keeps ordering (desc by date)
+    daily_rows = list(daily_map.values())
 
-    # --- Toggle + calendar month params ---
-    mode = request.GET.get("mode", "table")  # 'table' or 'calendar'
-    today = date.today()
-    y = int(request.GET.get("y", today.year))
-    m = int(request.GET.get("m", today.month))
+    mode = request.GET.get("mode", "table")
+    if mode not in ("table", "calendar"):
+        mode = "table"
+    today = timezone.localdate()
+    try:
+        y = int(request.GET.get("y", today.year))
+        m = int(request.GET.get("m", today.month))
+        if not (1 <= y <= 9999 and 1 <= m <= 12):
+            raise ValueError
+    except (TypeError, ValueError):
+        y, m = today.year, today.month
 
-    cal = calendar.Calendar(firstweekday=0)       # Monday = 0
-    raw_weeks = cal.monthdatescalendar(y, m)      # list[list[date]]
+    cal = calendar.Calendar(firstweekday=0)
+    raw_weeks = cal.monthdatescalendar(y, m)
 
-    # --- Build month map with AM/PM objects for each visible day ---
     by_date_sessions = defaultdict(lambda: {"morning": None, "evening": None})
-    month_records = attendance_qs.filter(date__year=y, date__month=m)
-    for r in month_records:
-        if r.session == "morning":
-            by_date_sessions[r.date]["morning"] = r
-        elif r.session == "evening":
-            by_date_sessions[r.date]["evening"] = r
+    for r in records:
+        if r.date.year == y and r.date.month == m:
+            if r.session == "morning":
+                by_date_sessions[r.date]["morning"] = r
+            elif r.session == "evening":
+                by_date_sessions[r.date]["evening"] = r
 
-    # --- Calendar cells: include AM/PM objects directly ---
     weeks_data = []
     for wk in raw_weeks:
         row = []
@@ -183,22 +191,17 @@ def attendance_detail(request, class_group_id):
             })
         weeks_data.append(row)
 
-    # --- Prev/next month ---
     prev_y, prev_m = (y - 1, 12) if m == 1 else (y, m - 1)
-    next_y, next_m = (y + 1, 1)  if m == 12 else (y, m + 1)
+    next_y, next_m = (y + 1, 1) if m == 12 else (y, m + 1)
 
-    # --- Context ---
     context = {
         "class_group": class_group,
-        "attendance_records": attendance_qs,   # still available if needed elsewhere
+        "attendance_records": records,
         "daily_rows": daily_rows,
-
         "total_classes": total_classes,
         "attended_classes": attended_classes,
         "attendance_percentage": attendance_percentage,
         "absences": absences,
-
-        # toggle + calendar
         "mode": mode,
         "year": y,
         "month": m,
@@ -211,22 +214,25 @@ def attendance_detail(request, class_group_id):
 
     return render(request, "student/attendance_details.html", context)
 
+
 @role_required(CustomUser.Role.STUDENT)
 def classmates_list(request):
     me = get_object_or_404(Student, user=request.user)
     class_group = me.class_group
     classmates = []
-    if class_group_id := getattr(class_group, "id", None):
+    if class_group is not None:
         classmates = (
-            Student.objects.filter(class_group_id=class_group_id)
+            Student.objects.filter(class_groups=class_group)
             .select_related("user")
             .order_by("user__short_name", "user__full_name")
+            .distinct()
         )
     return render(request, "student/classmates_list.html", {
         "me": me,
         "class_group": class_group,
         "classmates": classmates,
     })
+
 
 @role_required(CustomUser.Role.STUDENT)
 def subjects_list(request):
@@ -237,13 +243,14 @@ def subjects_list(request):
     if class_group and class_group.course_id:
         subjects = (
             class_group.course.subjects
-            .all()
             .select_related("course")
+            .prefetch_related(
+                Prefetch("lecturers", queryset=Lecturer.objects.select_related("user"))
+            )
             .order_by("code")
         )
-        # Subject.lecturers exists (M2M), build mapping for chips
         for s in subjects:
-            subj_to_lects[s.id] = list(s.lecturers.select_related("user").all())
+            subj_to_lects[s.id] = list(s.lecturers.all())
     return render(request, "student/subjects_list.html", {
         "me": me,
         "class_group": class_group,

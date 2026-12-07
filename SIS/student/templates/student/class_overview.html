@@ -35,9 +35,9 @@
 
           <!-- Links -->
           <div class="shrink-0 space-x-2">
-            {% url 'student:classes' as classes_url %}{% if classes_url %}<a href="{{ classes_url }}" class="inline-block px-3 py-1.5 rounded-lg border border-white/20 text-white text-sm hover:bg-white/10">My Classes</a>{% endif %}
-            {% url 'student:attendance' as attendance_url %}{% if attendance_url %}<a href="{{ attendance_url }}" class="inline-block px-3 py-1.5 rounded-lg border border-white/20 text-white text-sm hover:bg-white/10">Attendance</a>{% endif %}
-            {% url 'student:achievements' as achievements_url %}{% if achievements_url %}<a href="{{ achievements_url }}" class="inline-block px-3 py-1.5 rounded-lg border border-white/20 text-white text-sm hover:bg-white/10">Achievements</a>{% endif %}
+            <a href="{% url 'student:subjects' %}" class="inline-block px-3 py-1.5 rounded-lg border border-white/20 text-white text-sm hover:bg-white/10">Subjects</a>
+            <a href="{% url 'student:attendance_overview' %}" class="inline-block px-3 py-1.5 rounded-lg border border-white/20 text-white text-sm hover:bg-white/10">Attendance</a>
+            <a href="{% url 'student:achievements_list' %}" class="inline-block px-3 py-1.5 rounded-lg border border-white/20 text-white text-sm hover:bg-white/10">Achievements</a>
           </div>
         </div>
 
@@ -49,11 +49,7 @@
               <ul class="grid sm:grid-cols-2 gap-3">
                 {% for lec in lects %}
                   <li class="bg-white/5 border border-white/10 rounded-lg p-3 flex items-center gap-3">
-                    {# picture: Lecturer.profile_picture -> User.profile_picture -> initials #}
-                    {% if lec.profile_picture %}
-                      <img src="{{ lec.profile_picture.url }}" alt="{{ lec.user.get_full_name|default:'Lecturer' }}"
-                           class="w-10 h-10 rounded-full object-cover border border-white/20" loading="lazy">
-                    {% elif lec.user.profile_picture %}
+                    {% if lec.user.profile_picture %}
                       <img src="{{ lec.user.profile_picture.url }}" alt="{{ lec.user.get_full_name|default:'Lecturer' }}"
                            class="w-10 h-10 rounded-full object-cover border border-white/20" loading="lazy">
                     {% else %}
@@ -71,8 +67,8 @@
                       {% if lec.user.email %}
                         <div class="text-gray-400 text-sm truncate">{{ lec.user.email }}</div>
                       {% endif %}
-                      {% if lec.department %}
-                        <div class="text-gray-500 text-xs mt-1 truncate">Dept: {{ lec.department.name }}</div>
+                      {% if lec.user.department %}
+                        <div class="text-gray-500 text-xs mt-1 truncate">Dept: {{ lec.user.department.name }}</div>
                       {% endif %}
                     </div>
                   </li>
@@ -105,7 +101,7 @@
   <div class="bg-white/5 border border-white/10 rounded-xl p-5 mb-6">
     <div class="flex items-center justify-between mb-3">
       <h2 class="text-lg font-semibold text-white">Subjects</h2>
-      {% url 'student:classes' as classes_url %}{% if classes_url %}<a href="{{ classes_url }}" class="text-sm text-indigo-300 hover:text-indigo-200 underline">View all</a>{% endif %}
+      <a href="{% url 'student:subjects' %}" class="text-sm text-indigo-300 hover:text-indigo-200 underline">View all</a>
     </div>
 
     {% if subjects %}
@@ -138,18 +134,14 @@
   <div class="bg-white/5 border border-white/10 rounded-xl p-5">
     <div class="flex items-center justify-between mb-3">
       <h2 class="text-lg font-semibold text-white">Classmates</h2>
-      {% url 'student:classes' as classes_url %}{% if classes_url %}<a href="{{ classes_url }}" class="text-sm text-indigo-300 hover:text-indigo-200 underline">View all</a>{% endif %}
+      <a href="{% url 'student:classmates' %}" class="text-sm text-indigo-300 hover:text-indigo-200 underline">View all</a>
     </div>
 
     {% if classmates %}
       <ul class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {% for s in classmates|slice:":9" %}
           <li class="bg-white/5 border border-white/10 rounded-lg p-3 flex items-center gap-3">
-            {# picture: Student.profile_picture -> User.profile_picture -> initials #}
-            {% if s.profile_picture %}
-              <img src="{{ s.profile_picture.url }}" alt="{{ s.user.get_full_name|default:'Student' }}"
-                   class="w-10 h-10 rounded-full object-cover border border-white/20" loading="lazy">
-            {% elif s.user.profile_picture %}
+            {% if s.user.profile_picture %}
               <img src="{{ s.user.profile_picture.url }}" alt="{{ s.user.get_full_name|default:'Student' }}"
                    class="w-10 h-10 rounded-full object-cover border border-white/20" loading="lazy">
             {% else %}

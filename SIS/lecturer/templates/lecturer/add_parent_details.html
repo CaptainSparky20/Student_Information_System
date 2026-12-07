@@ -41,7 +41,7 @@
     {% endfor %}
 
     <div class="flex justify-end gap-4">
-      <a href="{% url 'lecturer:classgroup_student_list' student.class_group.id %}" 
+      <a href="{% url 'lecturer:manage_parents' student.id %}"
          class="px-5 py-2 rounded-lg bg-gray-600 hover:bg-gray-700 text-white transition">
         Cancel
       </a>

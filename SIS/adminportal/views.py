@@ -1,35 +1,48 @@
+import csv
 from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib.auth import authenticate, login
 from django.contrib import messages
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Q, Sum, Count, Prefetch
 from django.http import HttpResponse
+from django.template.loader import render_to_string
+from django.utils import timezone
+from django.utils.text import slugify
+from django.views.decorators.http import require_POST
 from accounts.decorators import role_required
 from accounts.models import CustomUser
 from .forms import (
     LecturerCreationForm, StudentUpdateForm, StudentProfileUpdateForm,
     CourseForm, DepartmentForm, AddStudentForm, AssignLecturersToClassGroupForm,
-    ClassGroupForm, SubjectForm
+    ClassGroupForm, SubjectForm, CustomUserCreationForm,
+    FeePlanCreateForm, FeePlanCreateForStudentForm, InstallmentUpdateForm,
 )
-from core.models import Department, Course, Lecturer, Student, Enrollment, ClassGroup
-import csv
-from django.template.loader import render_to_string
-from .forms import CustomUserCreationForm
-from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib import messages
-from django.db.models import Q, Sum, Count
-from django.utils import timezone
-from accounts.decorators import role_required
-from accounts.models import CustomUser
-from core.models import Student, StudentFeePlan, StudentFeeInstallment
-from .forms import FeePlanCreateForm, FeePlanCreateForStudentForm, InstallmentUpdateForm
+from core.models import (
+    Department, Course, Lecturer, Student, Enrollment, ClassGroup,
+    StudentFeePlan, StudentFeeInstallment,
+)
+from core.utils import csv_safe_row, paginate_queryset
+
+
+def _parse_int(value):
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
 
 # ---------- LECTURERS ----------
 
+@role_required(CustomUser.Role.ADMIN)
 def lecturer_list(request):
-    query = request.GET.get('q', '')
-    department_id = request.GET.get('department')
+    query = request.GET.get('q', '').strip()
+    department_id = _parse_int(request.GET.get('department'))
 
-    lecturers = Lecturer.objects.select_related('user', 'department').prefetch_related('subjects', 'classgroups')
+    lecturers = (
+        Lecturer.objects
+        .select_related('user', 'user__department')
+        .prefetch_related('subjects', 'classgroups')
+        .order_by('user__full_name', 'id')
+    )
 
     if query:
         lecturers = lecturers.filter(
@@ -37,12 +50,14 @@ def lecturer_list(request):
             Q(user__short_name__icontains=query) |
             Q(user__email__icontains=query)
         )
-    if department_id:
-        lecturers = lecturers.filter(department_id=department_id)
+    if department_id is not None:
+        lecturers = lecturers.filter(user__department_id=department_id)
 
+    page_obj = paginate_queryset(request, lecturers)
     departments = Department.objects.all()
     return render(request, 'adminportal/lecturer_part/lecturer_list.html', {
-        'lecturers': lecturers,
+        'lecturers': page_obj,
+        'page_obj': page_obj,
         'departments': departments,
     })
 
@@ -51,10 +66,12 @@ def add_lecturer(request):
     if request.method == 'POST':
         form = LecturerCreationForm(request.POST, request.FILES)
         if form.is_valid():
-            lecturer = form.save(commit=False)
-            lecturer.role = CustomUser.Role.LECTURER
-            lecturer.save()
-            form.save_m2m()
+            with transaction.atomic():
+                lecturer_user = form.save(commit=False)
+                lecturer_user.role = CustomUser.Role.LECTURER
+                lecturer_user.save()
+                form.save_m2m()
+                Lecturer.objects.get_or_create(user=lecturer_user)
             messages.success(request, "Lecturer added successfully.", extra_tags='lecturer')
             return redirect('adminportal:lecturer_list')
         else:
@@ -67,8 +84,14 @@ def add_lecturer(request):
         'courses': Course.objects.all(),
     })
 
+@role_required(CustomUser.Role.ADMIN)
 def export_lecturers(request):
-    lecturers = Lecturer.objects.select_related('user__department').prefetch_related('classgroups')
+    lecturers = (
+        Lecturer.objects
+        .select_related('user__department')
+        .prefetch_related('classgroups')
+        .order_by('user__full_name', 'id')
+    )
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = 'attachment; filename="lecturers.csv"'
 
@@ -81,7 +104,7 @@ def export_lecturers(request):
         phone = user.phone_number or "-"
         department = user.department.name if user.department else "-"
         class_groups = ', '.join([cg.name for cg in lecturer.classgroups.all()])
-        writer.writerow([name, email, phone, department, class_groups])
+        writer.writerow(csv_safe_row([name, email, phone, department, class_groups]))
 
     return response
 
@@ -89,19 +112,24 @@ def export_lecturers(request):
 
 @role_required(CustomUser.Role.ADMIN)
 def student_list(request):
-    students = CustomUser.objects.filter(role=CustomUser.Role.STUDENT).select_related('department').order_by('full_name')
+    students = (
+        CustomUser.objects.filter(role=CustomUser.Role.STUDENT)
+        .select_related('department', 'student')
+        .prefetch_related('student__enrollment_set__class_group__course')
+        .order_by('full_name', 'id')
+    )
 
     # GET parameters for filtering
-    department_id = request.GET.get('department')
-    classgroup_id = request.GET.get('classgroup')
-    query = request.GET.get('q', '').strip()  # <-- search query
+    department_id = _parse_int(request.GET.get('department'))
+    classgroup_id = _parse_int(request.GET.get('classgroup'))
+    query = request.GET.get('q', '').strip()
 
     # Filter by department
-    if department_id:
+    if department_id is not None:
         students = students.filter(department_id=department_id)
 
     # Filter by class group (through Enrollment relationship)
-    if classgroup_id:
+    if classgroup_id is not None:
         students = students.filter(student__enrollment__class_group_id=classgroup_id).distinct()
 
     # Search by name or email
@@ -112,14 +140,19 @@ def student_list(request):
             Q(email__icontains=query)
         )
 
+    page_obj = paginate_queryset(request, students)
+
     # Get filter dropdown values
     departments = Department.objects.all()
     classgroups = ClassGroup.objects.all()
 
     return render(request, 'adminportal/student_part/student_list.html', {
-        'students': students,
+        'students': page_obj,
+        'page_obj': page_obj,
         'departments': departments,
         'classgroups': classgroups,
+        'selected_department': str(department_id) if department_id is not None else '',
+        'selected_classgroup': str(classgroup_id) if classgroup_id is not None else '',
     })
 
 
@@ -131,39 +164,39 @@ def add_student(request):
             data = form.cleaned_data
 
             # Check for duplicates
-            if CustomUser.objects.filter(email=data['email']).exists():
+            if CustomUser.objects.filter(email__iexact=data['email']).exists():
                 form.add_error('email', "A user with this email already exists.")
-            elif CustomUser.objects.filter(identity_card_number=data['identity_card_number']).exists():
+            elif CustomUser.objects.filter(identity_card_number__iexact=data['identity_card_number']).exists():
                 form.add_error('identity_card_number', "A user with this IC number already exists.")
             else:
-                # Create the user
-                password = data['password'] or 'password123'
-                user = CustomUser.objects.create_user(
-                    email=data['email'],
-                    password=password,
-                    identity_card_number=data['identity_card_number'],
-                    full_name=data['full_name'],
-                    short_name=data.get('short_name') or data['full_name'].split()[0],
-                    role=CustomUser.Role.STUDENT,
-                    phone_number=data.get('phone_number'),
-                    address=data.get('address'),
-                    department=data['department'],
-                )
-                if data.get('profile_picture'):
-                    user.profile_picture = data['profile_picture']
-                    user.save(update_fields=['profile_picture'])
+                with transaction.atomic():
+                    full_name = data['full_name'].strip()
+                    short_name = (data.get('short_name') or '').strip() or (full_name.split()[0] if full_name else '')
+                    user = CustomUser.objects.create_user(
+                        email=data['email'],
+                        password=data['password'],
+                        identity_card_number=data['identity_card_number'],
+                        full_name=full_name,
+                        short_name=short_name,
+                        role=CustomUser.Role.STUDENT,
+                        phone_number=data.get('phone_number'),
+                        address=data.get('address'),
+                        department=data['department'],
+                    )
+                    if data.get('profile_picture'):
+                        user.profile_picture = data['profile_picture']
+                        user.save(update_fields=['profile_picture'])
 
-                # Get the created student profile (via signal)
-                student = Student.objects.get(user=user)
-                student.date_of_birth = data.get('date_of_birth')
-                student.class_group = data['class_group']
-                student.emergency_name = data.get('emergency_name')
-                student.emergency_relation = data.get('emergency_relation')
-                student.emergency_phone = data.get('emergency_phone')
-                student.save()
+                    # Get the created student profile (via signal)
+                    student, _ = Student.objects.get_or_create(user=user)
+                    student.date_of_birth = data.get('date_of_birth')
+                    student.emergency_name = data.get('emergency_name') or ''
+                    student.emergency_relation = data.get('emergency_relation') or ''
+                    student.emergency_phone = data.get('emergency_phone') or ''
+                    student.save()
 
-                # Create enrollment record
-                Enrollment.objects.create(student=student, class_group=data['class_group'])
+                    # Create canonical enrollment record
+                    Enrollment.objects.get_or_create(student=student, class_group=data['class_group'])
 
                 messages.success(request, f"Student {user.full_name} added and enrolled successfully.")
                 return redirect('adminportal:student_list')
@@ -174,43 +207,55 @@ def add_student(request):
 
 @role_required(CustomUser.Role.ADMIN)
 def student_detail(request, pk):
-    user = get_object_or_404(CustomUser, pk=pk, role=CustomUser.Role.STUDENT)
-    student_profile = user.student
-    enrollments = student_profile.enrollment_set.select_related('class_group')
+    student_user = get_object_or_404(CustomUser, pk=pk, role=CustomUser.Role.STUDENT)
+    student_profile = get_object_or_404(
+        Student.objects.select_related('user').prefetch_related('parents', 'achievements', 'disciplinary_actions'),
+        user=student_user,
+    )
+    enrollments = list(
+        student_profile.enrollment_set
+        .select_related('class_group__course', 'class_group__department')
+        .prefetch_related('class_group__lecturers__user')
+        .order_by('-date_enrolled', '-id')
+    )
+    student_profile.prefetched_enrollments = enrollments
     return render(request, 'adminportal/student_part/student_detail.html', {
-        'user': user,
+        'student_user': student_user,
         'student_profile': student_profile,
         'enrollments': enrollments,
     })
 
 @role_required(CustomUser.Role.ADMIN)
 def student_edit(request, pk):
-    user = get_object_or_404(CustomUser, pk=pk, role=CustomUser.Role.STUDENT)
-    student_profile = user.student
+    student_user = get_object_or_404(CustomUser, pk=pk, role=CustomUser.Role.STUDENT)
+    student_profile = get_object_or_404(Student, user=student_user)
     if request.method == 'POST':
-        user_form = StudentUpdateForm(request.POST, instance=user)
-        profile_form = StudentProfileUpdateForm(request.POST, request.FILES, instance=student_profile)
+        user_form = StudentUpdateForm(request.POST, request.FILES, instance=student_user)
+        profile_form = StudentProfileUpdateForm(request.POST, instance=student_profile)
         if user_form.is_valid() and profile_form.is_valid():
-            user_form.save()
-            profile_form.save()
+            with transaction.atomic():
+                user_form.save()
+                profile_form.save()
             messages.success(request, "Student information updated successfully.")
             return redirect('adminportal:student_detail', pk=pk)
     else:
-        user_form = StudentUpdateForm(instance=user)
+        user_form = StudentUpdateForm(instance=student_user)
         profile_form = StudentProfileUpdateForm(instance=student_profile)
-    return render(request, 'adminportal/student_edit.html', {
+    return render(request, 'adminportal/student_part/student_edit.html', {
         'user_form': user_form,
         'profile_form': profile_form,
-        'user': user,
+        'student_user': student_user,
+        'student_profile': student_profile,
     })
 
+@role_required(CustomUser.Role.ADMIN)
 def enroll_student(request, pk):
     student = get_object_or_404(Student, user_id=pk)
     classgroups = ClassGroup.objects.all()
 
     if request.method == "POST":
-        classgroup_id = request.POST.get("class_group")
-        if not classgroup_id:
+        classgroup_id = _parse_int(request.POST.get("class_group"))
+        if classgroup_id is None:
             messages.error(request, "Please select a class group.")
             return redirect(request.path)
         classgroup = get_object_or_404(ClassGroup, id=classgroup_id)
@@ -226,32 +271,48 @@ def enroll_student(request, pk):
         'classgroups': classgroups,
     })
 
+@role_required(CustomUser.Role.ADMIN)
 def export_students(request):
-    students = CustomUser.objects.filter(role=CustomUser.Role.STUDENT).select_related('department')
+    students = (
+        CustomUser.objects
+        .filter(role=CustomUser.Role.STUDENT)
+        .select_related('department')
+        .order_by('full_name', 'id')
+    )
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = 'attachment; filename=students.csv'
     writer = csv.writer(response)
-    writer.writerow(['Name', 'Email', 'Department', 'Date Joined', 'Registration Number', 'Phone Number'])
+    writer.writerow(['Name', 'Email', 'Department', 'Date Joined', 'IC Number', 'Phone Number'])
     for student in students:
         department_name = student.department.name if student.department else '-'
-        reg_no = getattr(getattr(student, 'student', None), 'registration_number', '-')
-        phone = getattr(student, 'phone_number', '-')
-        writer.writerow([
+        ic_number = student.identity_card_number or '-'
+        phone = student.phone_number or '-'
+        date_joined = student.date_joined.strftime('%Y-%m-%d') if student.date_joined else '-'
+        writer.writerow(csv_safe_row([
             student.get_full_name(),
             student.email,
             department_name,
-            student.date_joined.strftime('%Y-%m-%d'),
-            reg_no,
+            date_joined,
+            ic_number,
             phone,
-        ])
+        ]))
     return response
 
 # ---------- STAFF (Admin) ----------
 
 @role_required(CustomUser.Role.ADMIN)
 def staff_list(request):
-    staff_users = CustomUser.objects.filter(role=CustomUser.Role.ADMIN).order_by('full_name', 'short_name')
-    return render(request, 'adminportal/staff_part/staff_list.html', {'staff_users': staff_users})
+    staff_users = (
+        CustomUser.objects
+        .filter(role=CustomUser.Role.ADMIN)
+        .select_related('department')
+        .order_by('full_name', 'short_name', 'id')
+    )
+    page_obj = paginate_queryset(request, staff_users)
+    return render(request, 'adminportal/staff_part/staff_list.html', {
+        'staff_users': page_obj,
+        'page_obj': page_obj,
+    })
 
 @role_required(CustomUser.Role.ADMIN)
 def add_staff(request):
@@ -281,8 +342,16 @@ def add_staff(request):
 
 @role_required(CustomUser.Role.ADMIN)
 def course_list(request):
-    courses = Course.objects.all().order_by('name')
-    return render(request, 'adminportal/course_part/course_list.html', {'courses': courses})
+    courses = (
+        Course.objects
+        .prefetch_related('classgroups__lecturers__user')
+        .order_by('name', 'id')
+    )
+    page_obj = paginate_queryset(request, courses)
+    return render(request, 'adminportal/course_part/course_list.html', {
+        'courses': page_obj,
+        'page_obj': page_obj,
+    })
 
 @role_required(CustomUser.Role.ADMIN)
 def add_course(request):
@@ -328,9 +397,6 @@ def assign_lecturer_classgroup(request, pk):
 
 @role_required(CustomUser.Role.ADMIN)
 def export_courses(request):
-    import csv
-    from django.utils.text import slugify
-
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = f'attachment; filename="courses_{slugify(str(request.user))}.csv"'
 
@@ -347,21 +413,36 @@ def export_courses(request):
         'Number of Students'
     ])
 
-    for course in Course.objects.all():
+    classgroups_qs = (
+        ClassGroup.objects
+        .prefetch_related('lecturers__user')
+        .annotate(student_count=Count('enrollment', distinct=True))
+        .order_by('name', 'id')
+    )
+    courses = (
+        Course.objects
+        .prefetch_related(
+            'subjects',
+            Prefetch('classgroups', queryset=classgroups_qs),
+        )
+        .order_by('name', 'id')
+    )
+
+    for course in courses:
         # Subjects info (comma-separated)
-        subjects = course.subjects.all()
+        subjects = list(course.subjects.all())
         subjects_str = ', '.join([f"{s.name} ({s.code})" for s in subjects]) if subjects else '-'
 
-        classgroups = course.classgroups.all()
+        classgroups = list(course.classgroups.all())
         if classgroups:
             for idx, cg in enumerate(classgroups):
                 # Lecturer names and emails
-                lecturers = cg.lecturers.all()
+                lecturers = list(cg.lecturers.all())
                 lecturer_names = ', '.join([l.user.full_name for l in lecturers]) if lecturers else '-'
                 lecturer_emails = ', '.join([l.user.email for l in lecturers]) if lecturers else '-'
-                num_students = cg.students.count() if hasattr(cg, 'students') else '-'
+                num_students = cg.student_count
 
-                writer.writerow([
+                writer.writerow(csv_safe_row([
                     course.name if idx == 0 else '',     # Only show course name on first group
                     course.code if idx == 0 else '',     # Only show code on first group
                     subjects_str if idx == 0 else '',
@@ -371,10 +452,10 @@ def export_courses(request):
                     lecturer_names,
                     lecturer_emails,
                     num_students,
-                ])
+                ]))
         else:
             # No class groups
-            writer.writerow([
+            writer.writerow(csv_safe_row([
                 course.name,
                 course.code,
                 subjects_str,
@@ -384,7 +465,7 @@ def export_courses(request):
                 '-',
                 '-',
                 '-',
-            ])
+            ]))
     return response
 
 
@@ -392,8 +473,12 @@ def export_courses(request):
 
 @role_required(CustomUser.Role.ADMIN)
 def department_list(request):
-    departments = Department.objects.all()
-    return render(request, 'adminportal/department_part/department_list.html', {'departments': departments})
+    departments = Department.objects.all().order_by('name', 'id')
+    page_obj = paginate_queryset(request, departments)
+    return render(request, 'adminportal/department_part/department_list.html', {
+        'departments': page_obj,
+        'page_obj': page_obj,
+    })
 
 @role_required(CustomUser.Role.ADMIN)
 def add_department(request):
@@ -411,14 +496,12 @@ def add_department(request):
 
 @role_required(CustomUser.Role.ADMIN)
 def add_classgroup(request):
-    course_id = request.GET.get("course_id")
+    course_id = _parse_int(request.GET.get("course_id"))
     initial = {}
-    if course_id:
-        try:
-            course = Course.objects.get(pk=course_id)
+    if course_id is not None:
+        course = Course.objects.filter(pk=course_id).first()
+        if course:
             initial['course'] = course
-        except Course.DoesNotExist:
-            pass
 
     if request.method == "POST":
         form = ClassGroupForm(request.POST)
@@ -432,14 +515,12 @@ def add_classgroup(request):
 
 @role_required(CustomUser.Role.ADMIN)
 def add_subject(request):
-    course_id = request.GET.get("course_id")
+    course_id = _parse_int(request.GET.get("course_id"))
     initial = {}
-    if course_id:
-        try:
-            course = Course.objects.get(pk=course_id)
+    if course_id is not None:
+        course = Course.objects.filter(pk=course_id).first()
+        if course:
             initial['course'] = course
-        except Course.DoesNotExist:
-            pass
 
     if request.method == "POST":
         form = SubjectForm(request.POST)
@@ -455,9 +536,8 @@ def add_subject(request):
 # ---------- CLASSGROUPS BY DEPARTMENT ----------
 @role_required(CustomUser.Role.ADMIN)
 def get_classgroups_by_department(request):
-    department_id = request.GET.get("department")
-    from core.models import ClassGroup
-    if department_id:
+    department_id = _parse_int(request.GET.get("department"))
+    if department_id is not None:
         classgroups = ClassGroup.objects.filter(department_id=department_id)
     else:
         classgroups = ClassGroup.objects.none()
@@ -490,12 +570,12 @@ def edit_classgroup(request, pk):
 # ---------- FEE MANAGEMENT ----------
 @role_required(CustomUser.Role.ADMIN)
 def fee_plan_list(request):
-    q = request.GET.get("q", "")
-    status = request.GET.get("status", "")
+    q = request.GET.get("q", "").strip()
+    raw_status = request.GET.get("status", "").strip()
+    status = raw_status if raw_status in StudentFeePlan.Status.values else ""
     plans = (
         StudentFeePlan.objects
         .select_related("student__user")
-        .prefetch_related("installments")
         .all()
     )
     if q:
@@ -513,8 +593,11 @@ def fee_plan_list(request):
         count=Count("id"),
     )
 
+    page_obj = paginate_queryset(request, plans.order_by("-created_at", "-id"))
+
     context = {
-        "plans": plans.order_by("-created_at"),
+        "plans": page_obj,
+        "page_obj": page_obj,
         "q": q,
         "status": status,
         "aggregates": aggregates,
@@ -558,8 +641,8 @@ def fee_plan_detail(request, plan_id):
 
     # Inline update of a single installment (optional UX)
     if request.method == "POST":
-        inst_id = request.POST.get("installment_id")
-        if inst_id:
+        inst_id = _parse_int(request.POST.get("installment_id"))
+        if inst_id is not None:
             inst = get_object_or_404(StudentFeeInstallment, pk=inst_id, plan=plan)
             form = InstallmentUpdateForm(request.POST, instance=inst)
             if form.is_valid():
@@ -571,14 +654,15 @@ def fee_plan_detail(request, plan_id):
                 return redirect("adminportal:fee_plan_detail", plan_id=plan.id)
         messages.error(request, "Invalid form submission.")
 
-    # Derived amounts
-    total_due = sum(i.amount for i in plan.installments.all())
-    total_paid = sum(i.amount for i in plan.installments.filter(is_paid=True))
+    # Derived amounts (computed in Python from prefetched installments)
+    installments = list(plan.installments.all())
+    total_due = sum(i.amount for i in installments)
+    total_paid = sum(i.amount for i in installments if i.is_paid)
     balance = total_due - total_paid
 
     context = {
         "plan": plan,
-        "installments": plan.installments.order_by("sequence_no"),
+        "installments": installments,
         "installment_form": InstallmentUpdateForm(),
         "total_due": total_due,
         "total_paid": total_paid,
@@ -586,6 +670,7 @@ def fee_plan_detail(request, plan_id):
     }
     return render(request, "adminportal/student_part/fees/fee_plan_detail.html", context)
 
+@require_POST
 @role_required(CustomUser.Role.ADMIN)
 def fee_plan_generate_installments(request, plan_id):
     plan = get_object_or_404(StudentFeePlan, pk=plan_id)
@@ -593,6 +678,7 @@ def fee_plan_generate_installments(request, plan_id):
     messages.success(request, f"Installments generated/updated ({created} rows).")
     return redirect("adminportal:fee_plan_detail", plan_id=plan.id)
 
+@require_POST
 @role_required(CustomUser.Role.ADMIN)
 def installment_toggle_paid(request, pk):
     inst = get_object_or_404(StudentFeeInstallment.objects.select_related("plan"), pk=pk)

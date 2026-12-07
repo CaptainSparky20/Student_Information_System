@@ -24,7 +24,7 @@
       <tbody class="bg-white/5">
         {% for staff in staff_users %}
         <tr class="hover:bg-white/15 transition">
-          <td class="px-4 py-3">{{ forloop.counter }}</td>
+          <td class="px-4 py-3">{{ page_obj.start_index|add:forloop.counter0 }}</td>
           <td class="px-4 py-3 font-semibold">{{ staff.get_full_name|default:"-" }}</td>
           <td class="px-4 py-3">{{ staff.email|default:"-" }}</td>
           <td class="px-4 py-3">{{ staff.department.name|default:"-" }}</td>
@@ -38,5 +38,6 @@
       </tbody>
     </table>
   </div>
+  {% include "partials/_pagination.html" %}
 </div>
 {% endblock %}

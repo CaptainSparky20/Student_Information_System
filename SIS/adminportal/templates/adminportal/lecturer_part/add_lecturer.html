@@ -37,6 +37,11 @@
         {{ lecturer_form.password.errors }}
       </div>
       <div>
+        {{ lecturer_form.confirm_password.label_tag }}<span class="text-red-400">*</span>
+        {{ lecturer_form.confirm_password }}
+        {{ lecturer_form.confirm_password.errors }}
+      </div>
+      <div>
         {{ lecturer_form.department.label_tag }}<span class="text-red-400">*</span>
         {{ lecturer_form.department }}
         {{ lecturer_form.department.errors }}

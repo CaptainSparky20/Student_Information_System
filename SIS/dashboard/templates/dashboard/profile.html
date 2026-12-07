@@ -10,13 +10,7 @@
 
       <!-- Avatar -->
       <div class="flex-shrink-0">
-        {% if user.role == "LECTURER" and lecturer and lecturer.profile_picture %}
-          <img src="{{ lecturer.profile_picture.url }}" alt="Profile picture"
-               class="w-32 h-32 rounded-full object-cover border-4 border-white/20 shadow-lg">
-        {% elif user.role == "STUDENT" and student and student.profile_picture %}
-          <img src="{{ student.profile_picture.url }}" alt="Profile picture"
-               class="w-32 h-32 rounded-full object-cover border-4 border-white/20 shadow-lg">
-        {% elif request.user.profile_picture %}
+        {% if request.user.profile_picture %}
           <img src="{{ request.user.profile_picture.url }}" alt="Profile picture"
                class="w-32 h-32 rounded-full object-cover border-4 border-white/20 shadow-lg">
         {% else %}
@@ -45,13 +39,9 @@
             {{ request.user.get_role_display }}
           </span>
 
-          {% if request.user.role == 'ADMIN' and request.user.department %}
+          {% if request.user.role != 'STUDENT' and request.user.department %}
             <span class="bg-purple-600 text-white px-3 py-1 rounded-full text-sm">
-              {{ request.user.department }}
-            </span>
-          {% elif request.user.role == 'LECTURER' and lecturer and lecturer.department %}
-            <span class="bg-purple-600 text-white px-3 py-1 rounded-full text-sm">
-              {{ lecturer.department.name }}
+              {{ request.user.department.name }}
             </span>
           {% elif request.user.role == 'STUDENT' and student and student.class_group %}
             <span class="bg-teal-600 text-white px-3 py-1 rounded-full text-sm">
@@ -109,23 +99,15 @@
 
         <div class="bg-white/5 rounded-lg p-4">
           <h4 class="text-sm text-gray-300 mb-1">Phone Number</h4>
-          {% if request.user.role == 'LECTURER' and lecturer %}
-            <p class="text-white">{{ lecturer.phone_number|default:"Not set" }}</p>
-          {% elif request.user.role == 'STUDENT' and student %}
-            <p class="text-white">{{ student.phone_number|default:"Not set" }}</p>
-          {% else %}
-            <p class="text-white">{{ request.user.phone_number|default:"Not set" }}</p>
-          {% endif %}
+          <p class="text-white">{{ request.user.phone_number|default:"Not set" }}</p>
         </div>
 
         {% if request.user.role != 'STUDENT' %}
           <div class="bg-white/5 rounded-lg p-4">
             <h4 class="text-sm text-gray-300 mb-1">Department</h4>
-            {% if request.user.role == 'LECTURER' and lecturer %}
-              <p class="text-white">{{ lecturer.department.name|default:"Not set" }}</p>
-            {% else %}
-              <p class="text-white">{{ request.user.department|default:"Not set" }}</p>
-            {% endif %}
+            <p class="text-white">
+              {% if request.user.department %}{{ request.user.department.name }}{% else %}Not set{% endif %}
+            </p>
           </div>
         {% endif %}
 
@@ -156,13 +138,7 @@
 
         <div class="bg-white/5 rounded-lg p-4">
           <h4 class="text-sm text-gray-300 mb-1">Address</h4>
-          {% if request.user.role == 'LECTURER' and lecturer %}
-            <p class="text-white">{{ lecturer.address|default:"Not set" }}</p>
-          {% elif request.user.role == 'STUDENT' and student %}
-            <p class="text-white">{{ student.address|default:"Not set" }}</p>
-          {% else %}
-            <p class="text-white">{{ request.user.address|default:"Not set" }}</p>
-          {% endif %}
+          <p class="text-white">{{ request.user.address|default:"Not set" }}</p>
         </div>
 
         <div class="bg-white/5 rounded-lg p-4">

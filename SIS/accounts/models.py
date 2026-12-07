@@ -11,7 +11,10 @@ class CustomUserManager(BaseUserManager):
             raise ValueError('The Identity Card Number must be set')
         email = self.normalize_email(email)
         user = self.model(email=email, **extra_fields)
-        user.set_password(password or 'password123')
+        if password:
+            user.set_password(password)
+        else:
+            user.set_unusable_password()
         user.save(using=self._db)
         return user
 
@@ -92,26 +95,26 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
             self.short_name = self.full_name.split(' ')[0]
         super().save(*args, **kwargs)
 
-# Proxy model for Lecturers
-class LecturerManager(models.Manager):
+# Proxy model for Lecturers (CustomUser view for Django Admin)
+class LecturerUserManager(models.Manager):
     def get_queryset(self):
         return super().get_queryset().filter(role=CustomUser.Role.LECTURER)
 
-class Lecturer(CustomUser):
-    objects = LecturerManager()
+class LecturerUser(CustomUser):
+    objects = LecturerUserManager()
     class Meta:
         proxy = True
-        verbose_name = 'Lecturer'
-        verbose_name_plural = 'Lecturers'
+        verbose_name = 'Lecturer Account'
+        verbose_name_plural = 'Lecturer Accounts'
 
-# Proxy model for Students
-class StudentManager(models.Manager):
+# Proxy model for Students (CustomUser view for Django Admin)
+class StudentUserManager(models.Manager):
     def get_queryset(self):
         return super().get_queryset().filter(role=CustomUser.Role.STUDENT)
 
-class Student(CustomUser):
-    objects = StudentManager()
+class StudentUser(CustomUser):
+    objects = StudentUserManager()
     class Meta:
         proxy = True
-        verbose_name = 'Student'
-        verbose_name_plural = 'Students'
+        verbose_name = 'Student Account'
+        verbose_name_plural = 'Student Accounts'

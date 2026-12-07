@@ -9,8 +9,8 @@
 
   <!-- Student Info -->
   <div class="flex items-center gap-4 mb-6">
-    {% if student.profile_picture %}
-      <img src="{{ student.profile_picture.url }}" class="w-12 h-12 rounded-full border-2 border-white/20 object-cover" />
+    {% if student.user.profile_picture %}
+      <img src="{{ student.user.profile_picture.url }}" class="w-12 h-12 rounded-full border-2 border-white/20 object-cover" />
     {% else %}
       <div class="w-12 h-12 rounded-full bg-gradient-to-br from-blue-600 to-purple-600 flex items-center justify-center border-2 border-white/20 text-white text-xl font-bold">
         {{ student.user.get_full_name|first|default:"?" }}

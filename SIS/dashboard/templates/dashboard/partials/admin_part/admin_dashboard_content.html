@@ -72,6 +72,15 @@
         <a href="{% url 'adminportal:add_staff' %}" class="flex-1 bg-green-600 hover:bg-green-700 text-white py-2 px-4 rounded-lg text-center">Add Staff</a>
       </div>
     </div>
+    <!-- Fee Management -->
+    <div class="bg-white/10 dark:bg-white/5 backdrop-blur-md rounded-2xl p-6 border border-white/20 shadow-xl flex flex-col">
+      <h3 class="text-xl font-semibold text-white mb-2">Manage Fees</h3>
+      <p class="text-gray-300 text-sm mb-4">Create student fee plans, generate monthly installments, and track payments.</p>
+      <div class="flex gap-2">
+        <a href="{% url 'adminportal:fee_plan_list' %}" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded-lg text-center">View Plans</a>
+        <a href="{% url 'adminportal:fee_plan_create' %}" class="flex-1 bg-green-600 hover:bg-green-700 text-white py-2 px-4 rounded-lg text-center">New Plan</a>
+      </div>
+    </div>
   </div>
 
   <!-- Profile & System Status -->

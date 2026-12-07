@@ -1,0 +1,44 @@
+{% if page_obj and page_obj.paginator.num_pages > 1 %}
+<nav aria-label="Pagination" class="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-gray-200">
+  <div>
+    Showing
+    <span class="font-semibold text-white">{{ page_obj.start_index }}</span>–<span class="font-semibold text-white">{{ page_obj.end_index }}</span>
+    of <span class="font-semibold text-white">{{ page_obj.paginator.count }}</span>
+  </div>
+  <div class="flex items-center gap-2">
+    {% if page_obj.has_previous %}
+      <a href="{% querystring page=1 %}"
+         class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white transition">
+        First
+      </a>
+      <a href="{% querystring page=page_obj.previous_page_number %}"
+         class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white transition">
+        Previous
+      </a>
+    {% else %}
+      <span class="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-gray-400 cursor-not-allowed">
+        Previous
+      </span>
+    {% endif %}
+
+    <span class="px-3 py-1.5 rounded-lg bg-blue-600/30 border border-blue-400/40 text-white font-semibold">
+      Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+    </span>
+
+    {% if page_obj.has_next %}
+      <a href="{% querystring page=page_obj.next_page_number %}"
+         class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white transition">
+        Next
+      </a>
+      <a href="{% querystring page=page_obj.paginator.num_pages %}"
+         class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white transition">
+        Last
+      </a>
+    {% else %}
+      <span class="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-gray-400 cursor-not-allowed">
+        Next
+      </span>
+    {% endif %}
+  </div>
+</nav>
+{% endif %}

@@ -26,16 +26,6 @@ urlpatterns = [
     # ===================
     path('classgroup/<int:classgroup_id>/attendance/', views.class_attendance, name='class_attendance'),  # Summary for attendance (not the student list)
     path('classgroup/<int:classgroup_id>/students/', views.classgroup_student_list, name='classgroup_student_list'),  # <-- View Students
-    #path('classgroup/<int:classgroup_id>/export/', views.export_class_attendance, name='export_class_attendance'),
-
-    # ===================
-    # Course-specific actions (No longer Using)
-    # ===================
-    path('courses/<int:course_id>/attendance/', views.course_attendance, name='course_attendance'),
-    path('courses/<int:course_id>/attendance/history/', views.course_attendance_history, name='course_attendance_history'),
-
-    
-    path('students/<int:student_id>/disciplinary-action/', views.take_disciplinary_action, name='take_disciplinary_action'),
 
     # ===================
     # Messaging
@@ -54,13 +44,12 @@ urlpatterns = [
     # ===================
     # Parent-specific features
     # ===================
-    path("students/<int:student_id>/parents/add/",views.add_parent_details, name="add_parent_details"),
-    path("students/<int:student_id>/parents/",views.manage_parents, name="manage_parents"),
-    path("students/<int:student_id>/parents/<int:parent_id>/remove/",views.remove_parent, name="remove_parent"),
-
+    path("students/<int:student_id>/parents/add/", views.add_parent_details, name="add_parent_details"),
+    path("students/<int:student_id>/parents/", views.manage_parents, name="manage_parents"),
+    path("students/<int:student_id>/parents/<int:parent_id>/remove/", views.remove_parent, name="remove_parent"),
 
     # ===================
-    # Export CSV (per-course legacy)
+    # Export CSV
     # ===================
     path('attendance/export/', views.export_attendance, name='export_attendance'),
     path('classgroup/<int:classgroup_id>/export/students/', views.export_class_students, name='export_class_students'),

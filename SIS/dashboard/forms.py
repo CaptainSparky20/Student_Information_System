@@ -35,6 +35,10 @@ class AdminProfileForm(forms.ModelForm):
             }),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['email'].disabled = True
+
 
 # ---------- LECTURER PROFILE FORM ----------
 
@@ -62,14 +66,6 @@ class LecturerProfileUpdateForm(forms.ModelForm):
                 'class': 'w-full px-4 py-3 rounded-lg bg-white/5 text-white border border-white/20',
                 'placeholder': 'Short Name'
             }),
-            'first_name': forms.TextInput(attrs={
-                'class': 'w-full px-4 py-3 rounded-lg bg-white/5 text-white border border-white/20',
-                'placeholder': 'First Name'
-            }),
-            'last_name': forms.TextInput(attrs={
-                'class': 'w-full px-4 py-3 rounded-lg bg-white/5 text-white border border-white/20',
-                'placeholder': 'Last Name'
-            }),
             'phone_number': forms.TextInput(attrs={
                 'class': 'w-full px-4 py-3 rounded-lg bg-white/5 text-white border border-white/20',
                 'placeholder': 'Phone number'
@@ -83,9 +79,6 @@ class LecturerProfileUpdateForm(forms.ModelForm):
                 'rows': 2
             }),
         }
-
-
-
 
 
 #---Student Profile Update Form---
@@ -109,18 +102,22 @@ class StudentProfileUpdateForm(forms.ModelForm):
             'address': forms.Textarea(attrs={'rows': 2}),
         }
 
-# Student-only fields (date of birth, emergency contact, class group)
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['email'].disabled = True
+        self.fields['identity_card_number'].disabled = True
+
+
+# Student-only fields (date of birth and emergency contact)
 class StudentExtraProfileForm(forms.ModelForm):
     class Meta:
         model = Student
         fields = [
             'date_of_birth',
-            'class_group',           # Will be read-only in template
             'emergency_name',
             'emergency_relation',
             'emergency_phone',
         ]
         widgets = {
             'date_of_birth': forms.DateInput(attrs={'type': 'date'}),
-            'class_group': forms.Select(attrs={'disabled': 'disabled'}),
         }

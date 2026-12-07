@@ -1,73 +1,129 @@
-import csv, re
+import csv
+import re
 from datetime import date, datetime, timedelta
 
-from django.shortcuts import render, redirect, get_object_or_404
-from django.http import Http404, HttpResponse
 from django.contrib import messages
-from django.utils import timezone
-from django import forms
-from django.contrib.auth.decorators import login_required
-from django.utils.dateparse import parse_date
 from django.db.models import Q, Prefetch
+from django.http import HttpResponse, HttpResponseForbidden
+from django.shortcuts import render, redirect, get_object_or_404
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.views.decorators.http import require_POST
 
-from core.models import (
-    Lecturer, Course, Enrollment, Attendance,
-    Student, StudentAchievement, DisciplinaryAction
-)
-from accounts.models import CustomUser
 from accounts.decorators import role_required
-from accounts.forms import LecturerProfileUpdateForm
-from notifications.models import Notification
-from .forms import AttendanceForm, MessageForm, AttendanceHistoryFilterForm, DisciplinaryActionForm
-from core.models import ClassGroup
-from .forms import StudentAchievementForm
+from accounts.models import CustomUser
 from core.forms import ParentForm
-from django.http import HttpResponseForbidden 
-from core.models import Parent
+from core.models import (
+    Lecturer,
+    ClassGroup,
+    Enrollment,
+    Attendance,
+    Student,
+    StudentAchievement,
+    DisciplinaryAction,
+    Parent,
+)
+from core.utils import csv_safe_row, paginate_queryset
+from notifications.models import Notification
+from .forms import (
+    AttendanceForm,
+    MessageForm,
+    AttendanceHistoryFilterForm,
+    DisciplinaryActionForm,
+    StudentAchievementForm,
+)
 
 
-#==============================================================
+# ==============================================================
+# AUTHORIZATION & PARSING HELPERS
+# ==============================================================
+
+def _parse_int(value):
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _get_lecturer_or_404(request):
+    return get_object_or_404(Lecturer, user=request.user)
+
+
+def _lecturer_can_access_student(lecturer, student) -> bool:
+    return Enrollment.objects.filter(student=student, class_group__lecturers=lecturer).exists()
+
+
+def _get_assigned_classgroup_or_403(lecturer, classgroup_id):
+    classgroup = get_object_or_404(ClassGroup.objects.select_related("course", "department"), pk=classgroup_id)
+    if not classgroup.lecturers.filter(pk=lecturer.pk).exists():
+        return None
+    return classgroup
+
+
+# ==============================================================
 # CLASS GROUP STUDENT LIST
 # ==============================================================
+
 @role_required(CustomUser.Role.LECTURER)
 def classgroup_student_list(request, classgroup_id):
-    classgroup = get_object_or_404(ClassGroup, pk=classgroup_id)
+    lecturer = _get_lecturer_or_404(request)
+    classgroup = _get_assigned_classgroup_or_403(lecturer, classgroup_id)
+    if classgroup is None:
+        return HttpResponseForbidden("You are not authorized to view this class group.")
+
     enrollments = (
         Enrollment.objects.filter(class_group=classgroup)
         .select_related('student__user')
+        .prefetch_related('student__enrollment_set__class_group')
+        .order_by('student__user__full_name', 'student__user__id')
     )
 
-    q = request.GET.get("q")
+    q = request.GET.get("q", "").strip()
     if q:
         enrollments = enrollments.filter(
             Q(student__user__full_name__icontains=q) |
             Q(student__user__email__icontains=q)
         )
-    students = [enrollment.student for enrollment in enrollments]
+    page_obj = paginate_queryset(request, enrollments)
+    students = [enrollment.student for enrollment in page_obj]
 
-    return render(request, 'lecturer/student_list.html', {  
+    return render(request, 'lecturer/student_list.html', {
         'classgroup': classgroup,
         'students': students,
+        'page_obj': page_obj,
     })
 
+
 # ==============================================================
-# ATTENDANCE VIEWS (ALL COURSES & BULK)
+# ATTENDANCE VIEWS (BULK & INDIVIDUAL)
 # ==============================================================
 
 @role_required(CustomUser.Role.LECTURER)
 def take_attendance(request):
     """
-    Take attendance for the lecturer's first assigned class group (bulk, by date/session).
+    Take bulk attendance for a lecturer's assigned class group (by classgroup/date/session).
     """
-    lecturer = get_object_or_404(Lecturer, user=request.user)
-    classgroups = ClassGroup.objects.filter(lecturers=lecturer)
-    classgroup = classgroups.first()
-    if not classgroup:
+    lecturer = _get_lecturer_or_404(request)
+    classgroups = (
+        ClassGroup.objects.filter(lecturers=lecturer)
+        .select_related("course")
+        .order_by("course__name", "name")
+        .distinct()
+    )
+    if not classgroups.exists():
         messages.warning(request, "No class found for you.")
-        return render(request, "lecturer/take_attendance.html", {})
+        return render(request, "lecturer/take_attendance.html", {"classgroups": classgroups})
 
-    course = classgroup.course  # Use the related course object for display
-    today = date.today()
+    requested_cg_id = _parse_int(request.POST.get("classgroup") or request.GET.get("classgroup"))
+    if requested_cg_id is not None:
+        classgroup = classgroups.filter(pk=requested_cg_id).first()
+        if classgroup is None:
+            return HttpResponseForbidden("You are not authorized to take attendance for this class group.")
+    else:
+        classgroup = classgroups.first()
+
+    course = classgroup.course
+    today = timezone.localdate()
     selected_date = (
         request.POST.get("date")
         or request.GET.get("date")
@@ -75,7 +131,7 @@ def take_attendance(request):
     )
     try:
         selected_date_obj = datetime.strptime(selected_date, "%Y-%m-%d").date()
-    except Exception:
+    except (TypeError, ValueError):
         selected_date_obj = today
 
     session_list = ["morning", "evening"]
@@ -84,12 +140,18 @@ def take_attendance(request):
         or request.GET.get("session")
         or session_list[0]
     )
+    if selected_session not in session_list:
+        selected_session = session_list[0]
 
-    enrollments = Enrollment.objects.filter(class_group=classgroup).select_related("student__user")
+    enrollments = list(
+        Enrollment.objects.filter(class_group=classgroup)
+        .select_related("student__user")
+        .order_by("student__user__full_name", "student__user__id")
+    )
     attendance_qs = Attendance.objects.filter(
         enrollment__in=enrollments,
         date=selected_date_obj,
-        session=selected_session
+        session=selected_session,
     )
     att_map = {att.enrollment_id: att for att in attendance_qs}
     for enroll in enrollments:
@@ -112,12 +174,18 @@ def take_attendance(request):
                     defaults={"status": status, "description": remarks},
                 )
                 updated += 1
-        messages.success(request, f"Attendance saved for {updated} students ({selected_session.capitalize()} session).")
-        return redirect(f"{request.path}?date={selected_date_obj}&session={selected_session}")
+        messages.success(
+            request,
+            f"Attendance saved for {updated} students ({selected_session.capitalize()} session).",
+        )
+        return redirect(
+            f"{request.path}?classgroup={classgroup.id}&date={selected_date_obj}&session={selected_session}"
+        )
 
     context = {
-        "course": course,                 # Used for classroom display in the template
-        "classgroup": classgroup,         # If you want to display class group details
+        "course": course,
+        "classgroup": classgroup,
+        "classgroups": classgroups,
         "enrollments": enrollments,
         "today": today.isoformat(),
         "selected_date": selected_date_obj.isoformat(),
@@ -128,53 +196,67 @@ def take_attendance(request):
     return render(request, "lecturer/take_attendance.html", context)
 
 
+@require_POST
 @role_required(CustomUser.Role.LECTURER)
 def mark_attendance(request):
     """
-    Mark attendance (single submission, old API for compatibility).
+    Mark attendance (single submission).
     """
-    if request.method == 'POST':
-        attendance_form = AttendanceForm(request.POST)
-        if attendance_form.is_valid():
-            enrollment = attendance_form.cleaned_data['enrollment']
-            date_value = attendance_form.cleaned_data['date']
-            status = attendance_form.cleaned_data['status']
-            Attendance.objects.update_or_create(
-                enrollment=enrollment,
-                date=date_value,
-                defaults={'status': status}
-            )
-            messages.success(request, f"Attendance updated for {enrollment.student.user.get_full_name()} on {date_value}.")
-        else:
-            messages.error(request, "Please correct the errors in the attendance form.")
-    return redirect('lecturer:dashboard')
+    lecturer = _get_lecturer_or_404(request)
+    attendance_form = AttendanceForm(request.POST)
+    if attendance_form.is_valid():
+        enrollment = attendance_form.cleaned_data['enrollment']
+        if not enrollment.class_group.lecturers.filter(pk=lecturer.pk).exists():
+            return HttpResponseForbidden("You are not authorized to mark attendance for this student.")
+        date_value = attendance_form.cleaned_data['date']
+        session_value = attendance_form.cleaned_data['session']
+        status = attendance_form.cleaned_data['status']
+        remarks = attendance_form.cleaned_data.get('remarks', '')
+        Attendance.objects.update_or_create(
+            enrollment=enrollment,
+            date=date_value,
+            session=session_value,
+            defaults={'status': status, 'description': remarks},
+        )
+        messages.success(request, f"Attendance updated for {enrollment.student.user.get_full_name()} on {date_value}.")
+    else:
+        messages.error(request, "Please correct the errors in the attendance form.")
+    return redirect('dashboard:main_dashboard')
+
 
 @role_required(CustomUser.Role.LECTURER)
 def mark_individual_attendance(request, enrollment_id):
     """
     Mark individual student's attendance.
     """
-    enrollment = get_object_or_404(Enrollment, id=enrollment_id)
+    lecturer = _get_lecturer_or_404(request)
+    enrollment = get_object_or_404(Enrollment.objects.select_related('student__user', 'class_group'), id=enrollment_id)
+    if not enrollment.class_group.lecturers.filter(pk=lecturer.pk).exists():
+        return HttpResponseForbidden("You are not authorized to mark attendance for this student.")
 
     if request.method == 'POST':
         form = AttendanceForm(request.POST)
         if form.is_valid():
             date_value = form.cleaned_data['date']
+            session_value = form.cleaned_data['session']
             status = form.cleaned_data['status']
+            remarks = form.cleaned_data.get('remarks', '')
             Attendance.objects.update_or_create(
                 enrollment=enrollment,
                 date=date_value,
-                defaults={'status': status}
+                session=session_value,
+                defaults={'status': status, 'description': remarks},
             )
             messages.success(request, f"Attendance recorded for {enrollment.student.user.get_full_name()} on {date_value}.")
             return redirect('lecturer:attendance_list')
     else:
-        form = AttendanceForm(initial={'enrollment': enrollment})
+        form = AttendanceForm(initial={'enrollment': enrollment, 'date': timezone.localdate(), 'session': 'morning'})
 
     return render(request, 'lecturer/mark_attendance.html', {
         'form': form,
-        'enrollment': enrollment
+        'enrollment': enrollment,
     })
+
 
 # ==============================================================
 # ATTENDANCE HISTORY (PAST ATTENDANCE VIEWS)
@@ -182,24 +264,29 @@ def mark_individual_attendance(request, enrollment_id):
 
 @role_required(CustomUser.Role.LECTURER)
 def class_attendance(request, classgroup_id):
-    classgroup = get_object_or_404(ClassGroup, id=classgroup_id)
+    lecturer = _get_lecturer_or_404(request)
+    classgroup = _get_assigned_classgroup_or_403(lecturer, classgroup_id)
+    if classgroup is None:
+        return HttpResponseForbidden("You are not authorized to view attendance for this class group.")
+
     enrollments = (
         Enrollment.objects.filter(class_group=classgroup)
         .select_related('student__user')
         .prefetch_related('attendance_set')
     )
 
-    # Build a list of enrollments with attendance percentage
+    # Build a list of enrollments with standardized attendance counts and percentage
     enrollments_with_percent = []
     for enrollment in enrollments:
-        total_attendance = enrollment.attendance_set.count()
-        present_count = enrollment.attendance_set.filter(status='present').count()
-        attendance_percentage = (
-            round((present_count / total_attendance) * 100, 2) if total_attendance else None
-        )
+        summary = Attendance.summarize(enrollment.attendance_set.all(), digits=1)
         enrollments_with_percent.append({
             'enrollment': enrollment,
-            'attendance_percentage': attendance_percentage,
+            'user': enrollment.student.user,
+            'email': enrollment.student.user.email,
+            'present_count': summary['attended'],
+            'absent_count': summary['absent'],
+            'total_attendance': summary['total'],
+            'attendance_percentage': summary['percentage'],
         })
 
     return render(request, 'lecturer/class_attendance.html', {
@@ -207,11 +294,11 @@ def class_attendance(request, classgroup_id):
         'enrollments': enrollments_with_percent,
     })
 
+
 @role_required(CustomUser.Role.LECTURER)
 def attendance_history(request):
-    lecturer = get_object_or_404(Lecturer, user=request.user)
+    lecturer = _get_lecturer_or_404(request)
 
-    # All classgroups assigned to this lecturer
     classgroups = (
         ClassGroup.objects
         .filter(lecturers=lecturer)
@@ -225,38 +312,29 @@ def attendance_history(request):
     if selected_period not in period_list:
         selected_period = "day"
 
-    # read classgroup from querystring
-    classgroup_id = request.GET.get("classgroup")
-    selected_date = parse_date(request.GET.get("date") or "") or date.today()
+    classgroup_id = _parse_int(request.GET.get("classgroup"))
+    selected_date = parse_date(request.GET.get("date") or "") or timezone.localdate()
 
-    # default to the first classgroup if none chosen
-    if not classgroup_id and classgroups.exists():
-        classgroup_id = str(classgroups.first().id)
+    if classgroup_id is None and classgroups.exists():
+        classgroup_id = classgroups.first().id
 
-    # resolve selected_classgroup ONLY from lecturer's list
-    selected_classgroup = classgroups.filter(id=classgroup_id).first() if classgroup_id else None
+    selected_classgroup = classgroups.filter(id=classgroup_id).first() if classgroup_id is not None else None
 
     attendance_list, days_range = None, []
 
-    # (optional) form wiring, if you have one
-    try:
-        from lecturer.forms import AttendanceHistoryFilterForm
-        form = AttendanceHistoryFilterForm(
-            initial={"class_group": classgroup_id or "", "date": selected_date},
-            classgroups=classgroups,  # <— pass lecturer’s classgroups here
-        )
-    except Exception:
-        form = None
+    form = AttendanceHistoryFilterForm(
+        initial={"class_group": classgroup_id or "", "date": selected_date},
+        classgroups=classgroups,
+    )
 
     if selected_classgroup:
-        # enrollments for this classgroup only
-        enrollments = (Enrollment.objects
+        enrollments = (
+            Enrollment.objects
             .filter(class_group=selected_classgroup)
             .select_related("student__user", "class_group")
             .order_by("student__user__full_name", "student__user__id")
         )
 
-        # build date range
         if selected_period == "day":
             days_range = [selected_date]
         elif selected_period == "week":
@@ -264,12 +342,15 @@ def attendance_history(request):
             days_range = [start + timedelta(days=i) for i in range(7)]
         else:  # month
             m1 = selected_date.replace(day=1)
-            m2 = (m1.replace(year=m1.year + 1, month=1) if m1.month == 12
-                  else m1.replace(month=m1.month + 1))
+            m2 = (
+                m1.replace(year=m1.year + 1, month=1) if m1.month == 12
+                else m1.replace(month=m1.month + 1)
+            )
             days_range = [m1 + timedelta(days=i) for i in range((m2 - m1).days)]
 
         if days_range:
-            records = (Attendance.objects
+            records = (
+                Attendance.objects
                 .filter(enrollment__in=enrollments, date__range=[days_range[0], days_range[-1]])
                 .select_related("enrollment__student__user")
                 .only("enrollment_id", "date", "session", "status")
@@ -283,13 +364,19 @@ def attendance_history(request):
                     m = att.get((e.id, d, "morning"), "not marked")
                     v = att.get((e.id, d, "evening"), "not marked")
                     for s in (m, v):
-                        if s in ("present", "absent", "late", "excused"): total += 1
-                        if s == "present": present += 1
-                        elif s == "absent": absent += 1
-                        elif s == "late": late += 1
-                        elif s == "excused": excused += 1
+                        if s in ("present", "absent", "late", "excused"):
+                            total += 1
+                        if s == "present":
+                            present += 1
+                        elif s == "absent":
+                            absent += 1
+                        elif s == "late":
+                            late += 1
+                        elif s == "excused":
+                            excused += 1
                     row.append({"date": d, "morning": m, "evening": v})
-                pct = round((present / total) * 100, 2) if total else None
+                attended = present + late + excused
+                pct = Attendance.calculate_percentage(attended, total, digits=1)
                 attendance_list.append({
                     "student": e.student,
                     "statuses": row,
@@ -303,7 +390,7 @@ def attendance_history(request):
 
     context = {
         "form": form,
-        "classgroups": classgroups,              # ✅ template fallback
+        "classgroups": classgroups,
         "selected_classgroup": selected_classgroup,
         "attendance_list": attendance_list,
         "selected_date": selected_date,
@@ -314,72 +401,20 @@ def attendance_history(request):
     return render(request, "lecturer/attendance_history.html", context)
 
 
-
-
-# ==============================================================
-# COURSE-SPECIFIC ATTENDANCE AND HISTORY
-# ==============================================================
-
-@role_required(CustomUser.Role.LECTURER)
-def course_attendance(request, course_id):
-    """
-    Bulk attendance page for a specific course.
-    """
-    course = get_object_or_404(Course, id=course_id, lecturers__user=request.user)
-    enrollments = Enrollment.objects.filter(course=course).select_related('student__user')
-    today = date.today()
-
-    if request.method == "POST":
-        updated = 0
-        for enrollment in enrollments:
-            status = request.POST.get(f'status_{enrollment.id}')
-            if status in ['present', 'absent']:
-                Attendance.objects.update_or_create(
-                    enrollment=enrollment,
-                    date=today,
-                    defaults={'status': status}
-                )
-                updated += 1
-        if updated:
-            messages.success(request, f"Attendance recorded for {updated} students in {course.name}.")
-        else:
-            messages.warning(request, "No attendance was marked.")
-        return redirect('lecturer:course_attendance', course_id=course.id)
-
-    return render(request, 'lecturer/course_attendance.html', {
-        'course': course,
-        'enrollments': enrollments,
-        'today': today,
-    })
-
-@role_required(CustomUser.Role.LECTURER)
-def course_attendance_history(request, course_id):
-    """
-    Attendance by date for a specific course.
-    """
-    course = get_object_or_404(Course, id=course_id, lecturers__user=request.user)
-    enrollments = Enrollment.objects.filter(course=course)
-    attendance_by_date = {}
-    for att in Attendance.objects.filter(enrollment__in=enrollments).select_related('enrollment__student__user').order_by('-date'):
-        day = att.date
-        if day not in attendance_by_date:
-            attendance_by_date[day] = []
-        attendance_by_date[day].append(att)
-
-    return render(request, 'lecturer/course_attendance_history.html', {
-        'course': course,
-        'attendance_by_date': attendance_by_date,
-    })
-
 # ==============================================================
 # STUDENT & ACHIEVEMENT / DISCIPLINARY RECORD VIEWS
 # ==============================================================
+
 @role_required(CustomUser.Role.LECTURER)
 def student_achievements(request, student_id):
     """
-    List and add achievements for a student.
+    List and add achievements for an assigned student.
     """
-    student = get_object_or_404(Student, id=student_id)
+    lecturer = _get_lecturer_or_404(request)
+    student = get_object_or_404(Student.objects.select_related("user"), id=student_id)
+    if not _lecturer_can_access_student(lecturer, student):
+        return HttpResponseForbidden("You are not authorized to manage this student.")
+
     achievements = student.achievements.order_by('-date_awarded')
 
     if request.method == "POST":
@@ -399,12 +434,17 @@ def student_achievements(request, student_id):
         'form': form,
     })
 
+
 @role_required(CustomUser.Role.LECTURER)
 def student_disciplinary_actions(request, student_id):
     """
-    List disciplinary actions for a student.
+    List disciplinary actions for an assigned student.
     """
-    student = get_object_or_404(Student, id=student_id)
+    lecturer = _get_lecturer_or_404(request)
+    student = get_object_or_404(Student.objects.select_related("user"), id=student_id)
+    if not _lecturer_can_access_student(lecturer, student):
+        return HttpResponseForbidden("You are not authorized to view this student.")
+
     disciplinary_actions = DisciplinaryAction.objects.filter(student=student).order_by('-date')
     return render(request, 'lecturer/student_disciplinary_actions.html', {
         'student': student,
@@ -412,19 +452,18 @@ def student_disciplinary_actions(request, student_id):
     })
 
 
-# ==============================================================
-# TAKE DISCIPLINARY ACTION
-# ==============================================================
 @role_required(CustomUser.Role.LECTURER)
 def take_disciplinary_action(request, student_id):
-    student = get_object_or_404(Student, id=student_id)
+    lecturer = _get_lecturer_or_404(request)
+    student = get_object_or_404(Student.objects.select_related("user"), id=student_id)
+    if not _lecturer_can_access_student(lecturer, student):
+        return HttpResponseForbidden("You are not authorized to manage this student.")
 
     if request.method == "POST":
         form = DisciplinaryActionForm(request.POST)
         if form.is_valid():
             action = form.save(commit=False)
             action.student = student
-            action.reported_by = request.user  # if you track reporter
             action.save()
             messages.success(request, "Disciplinary action recorded successfully.")
             return redirect('lecturer:student_disciplinary_actions', student_id=student.id)
@@ -440,18 +479,19 @@ def take_disciplinary_action(request, student_id):
 @role_required(CustomUser.Role.LECTURER)
 def student_full_details(request, student_id):
     """
-    Show full student details for lecturers.
-    Accepts a Student.pk (from the list page).
+    Show full student details for assigned lecturers.
     """
+    lecturer = _get_lecturer_or_404(request)
     enrollments_qs = (
         Enrollment.objects
-        .select_related("class_group__course")
+        .select_related("class_group__course", "class_group__department")
         .prefetch_related("class_group__lecturers__user")
+        .order_by("-date_enrolled", "-id")
     )
 
     student = get_object_or_404(
         Student.objects
-        .select_related("user", "class_group__course", "class_group__department")
+        .select_related("user")
         .prefetch_related(
             "parents",
             Prefetch("achievements", queryset=StudentAchievement.objects.order_by("-date_awarded")),
@@ -459,40 +499,49 @@ def student_full_details(request, student_id):
             Prefetch("enrollment_set", queryset=enrollments_qs, to_attr="prefetched_enrollments"),
         )
         .filter(user__role=CustomUser.Role.STUDENT),
-        pk=student_id
+        pk=student_id,
     )
+    if not _lecturer_can_access_student(lecturer, student):
+        return HttpResponseForbidden("You are not authorized to view this student.")
 
     return render(request, "lecturer/student_full_details.html", {
         "student_profile": student,
         "enrollments": getattr(student, "prefetched_enrollments", []),
     })
 
+
+@require_POST
 @role_required(CustomUser.Role.LECTURER)
 def update_student_activity(request, student_id):
     """
-    Update student's latest activity timestamp.
+    Update assigned student's latest activity timestamp.
     """
-    student = get_object_or_404(Student, id=student_id)
+    lecturer = _get_lecturer_or_404(request)
+    student = get_object_or_404(Student.objects.select_related("user"), id=student_id)
+    if not _lecturer_can_access_student(lecturer, student):
+        return HttpResponseForbidden("You are not authorized to update this student.")
+
     student.latest_activity = timezone.now()
     student.save(update_fields=['latest_activity'])
     messages.success(request, f"Updated latest activity for {student.user.get_full_name()}.")
     return redirect('lecturer:student_full_details', student_id=student.id)
 
+
 # ==============================================================
-# ADD EMERGENCY CONTACT DETAILS 
+# PARENT / GUARDIAN MANAGEMENT
 # ==============================================================
+
 @role_required(CustomUser.Role.LECTURER)
 def add_parent_details(request, student_id):
-    lecturer = get_object_or_404(Lecturer, user=request.user)
+    lecturer = _get_lecturer_or_404(request)
     student = get_object_or_404(Student, pk=student_id)
 
-    if not ClassGroup.objects.filter(pk=student.class_group_id, lecturers=lecturer).exists():
+    if not _lecturer_can_access_student(lecturer, student):
         return HttpResponseForbidden("You are not authorized to manage this student.")
 
     if request.method == "POST":
         form = ParentForm(request.POST, request.FILES)
         if form.is_valid():
-            # Basic de-dup: try name + phone
             full_name = (form.cleaned_data.get("full_name") or "").strip()
             phone = (form.cleaned_data.get("phone_number") or "").strip()
             qs = Parent.objects.filter(full_name__iexact=full_name)
@@ -513,13 +562,12 @@ def add_parent_details(request, student_id):
     return render(request, "lecturer/add_parent_details.html", {"student": student, "form": form})
 
 
-
 @role_required(CustomUser.Role.LECTURER)
 def manage_parents(request, student_id):
-    lecturer = get_object_or_404(Lecturer, user=request.user)
+    lecturer = _get_lecturer_or_404(request)
     student = get_object_or_404(Student, pk=student_id)
 
-    if not ClassGroup.objects.filter(pk=student.class_group_id, lecturers=lecturer).exists():
+    if not _lecturer_can_access_student(lecturer, student):
         return HttpResponseForbidden("You are not authorized to view this page.")
 
     parents = student.parents.all()
@@ -528,123 +576,78 @@ def manage_parents(request, student_id):
         "parents": parents,
     })
 
+
+@require_POST
 @role_required(CustomUser.Role.LECTURER)
 def remove_parent(request, student_id, parent_id):
     """
     Unlink a parent/guardian from the student (doesn't delete the Parent profile).
     """
-    lecturer = get_object_or_404(Lecturer, user=request.user)
+    lecturer = _get_lecturer_or_404(request)
     student = get_object_or_404(Student, pk=student_id)
     parent = get_object_or_404(Parent, pk=parent_id)
 
-    if not ClassGroup.objects.filter(pk=student.class_group_id, lecturers=lecturer).exists():
+    if not _lecturer_can_access_student(lecturer, student):
         return HttpResponseForbidden("You are not authorized to perform this action.")
 
-    if request.method == "POST":
-        student.parents.remove(parent)
-        messages.success(request, "Parent/guardian unlinked from the student.")
-        return redirect("lecturer:manage_parents", student_id=student.id)
-
-    # Gentle fallback (optional confirm page). You can skip and always POST from a button.
-    messages.error(request, "Invalid request method.")
+    student.parents.remove(parent)
+    messages.success(request, "Parent/guardian unlinked from the student.")
     return redirect("lecturer:manage_parents", student_id=student.id)
+
+
 # ==============================================================
-# MESSAGING, EXPORTS, UTILITIES
+# MESSAGING & EXPORTS
 # ==============================================================
 
+@require_POST
 @role_required(CustomUser.Role.LECTURER)
 def send_message(request):
     """
-    Send notification to a student.
+    Send notification to an assigned student.
     """
-    if request.method == 'POST':
-        message_form = MessageForm(request.POST)
-        if message_form.is_valid():
-            student_email = message_form.cleaned_data['student_email']
-            message_text = message_form.cleaned_data['message']
-            try:
-                student_user = CustomUser.objects.get(email=student_email, role=CustomUser.Role.STUDENT)
-            except CustomUser.DoesNotExist:
-                messages.error(request, "Student not found.")
-            else:
-                Notification.objects.create(
-                    lecturer=request.user,
-                    message=f"Message sent to {student_user.get_full_name()}: {message_text}"
-                )
-                messages.success(request, "Message sent successfully.")
+    lecturer = _get_lecturer_or_404(request)
+    message_form = MessageForm(request.POST)
+    if message_form.is_valid():
+        student_email = message_form.cleaned_data['student_email']
+        message_text = message_form.cleaned_data['message']
+        student = (
+            Student.objects.select_related('user')
+            .filter(user__email__iexact=student_email, user__role=CustomUser.Role.STUDENT)
+            .first()
+        )
+        if student is None:
+            messages.error(request, "Student not found.")
+        elif not _lecturer_can_access_student(lecturer, student):
+            return HttpResponseForbidden("You are not authorized to message this student.")
         else:
-            messages.error(request, "Please correct the errors in the message form.")
-    return redirect('lecturer:dashboard')
+            Notification.objects.create(
+                recipient=student.user,
+                message=f"From {request.user.get_full_name()}: {message_text}",
+            )
+            messages.success(request, "Message sent successfully.")
+    else:
+        messages.error(request, "Please correct the errors in the message form.")
+    return redirect('dashboard:main_dashboard')
 
-def export_attendance(request):
-    """
-    Export attendance records to CSV for a specific course and date.
-    """
-    course_id = request.GET.get('course')
-    date_str = request.GET.get('date')
-
-    try:
-        lecturer = Lecturer.objects.get(user=request.user)
-    except Lecturer.DoesNotExist:
-        return HttpResponse("Not authorized", status=403)
-
-    course = Course.objects.filter(id=course_id, lecturers=lecturer).first()
-    if not course:
-        return HttpResponse("Course not found or access denied", status=404)
-
-    try:
-        date_obj = datetime.strptime(date_str, "%d-%m-%Y").date()
-    except (ValueError, TypeError):
-        return HttpResponse("Invalid date format. Use dd-mm-yyyy.", status=400)
-
-    enrollments = Enrollment.objects.filter(course=course).select_related('student__user')
-    attendance_records = Attendance.objects.filter(
-        enrollment__in=enrollments, date=date_obj
-    ).select_related('enrollment__student__user')
-
-    response = HttpResponse(content_type='text/csv')
-    filename = f"attendance_{course.code}_{date_obj.strftime('%d/%m/%y')}.csv"
-    response['Content-Disposition'] = f'attachment; filename="{filename}"'
-
-    writer = csv.writer(response)
-    writer.writerow(['Student Name', 'Email', 'Status'])
-
-    attendance_map = {a.enrollment_id: a for a in attendance_records}
-
-    for enrollment in enrollments:
-        student = enrollment.student.user
-        att = attendance_map.get(enrollment.id)
-        status = att.status if att else 'not marked'
-        writer.writerow([
-            student.get_full_name(),
-            student.email,
-            status.capitalize()
-        ])
-    return response
-
-
-# ==============================================================
-# EXPORT CLASS ATTENDANCE (CSV)
-# ==============================================================
 
 def _parse_any_date(s: str | None) -> date:
     if not s:
-        return date.today()
+        return timezone.localdate()
     d = parse_date(s)  # try ISO first
     if d:
         return d
     try:  # try DD-MM-YYYY
         return datetime.strptime(s, "%d-%m-%Y").date()
-    except Exception:
-        return date.today()
+    except (TypeError, ValueError):
+        return timezone.localdate()
 
 
 @role_required(CustomUser.Role.LECTURER)
 def export_attendance(request):
-    lecturer = get_object_or_404(Lecturer, user=request.user)
-    classgroup_id = request.GET.get("classgroup")
-    if not classgroup_id:
-        return HttpResponse("Missing ?classgroup", status=400)
+    lecturer = _get_lecturer_or_404(request)
+    classgroup_id = _parse_int(request.GET.get("classgroup"))
+    if classgroup_id is None:
+        return HttpResponse("Missing or invalid ?classgroup", status=400)
 
     classgroup = (
         ClassGroup.objects.filter(id=classgroup_id, lecturers=lecturer)
@@ -673,7 +676,7 @@ def export_attendance(request):
         first = att_qs.order_by("date").first()
         last = att_qs.order_by("-date").first()
         if not first or not last:
-            days_range = [date.today()]
+            days_range = [timezone.localdate()]
         else:
             span = (last.date - first.date).days + 1
             days_range = [first.date + timedelta(days=i) for i in range(span)]
@@ -696,8 +699,7 @@ def export_attendance(request):
     att_map = {(r.enrollment_id, r.date, r.session): r for r in att_records}
 
     # --- CSV response ---
-    base = f"{classgroup.name}"
-    base = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("_")
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{classgroup.name}").strip("_") or "class"
     if period == "day":
         suffix = ref_date.strftime("%Y-%m-%d")
     elif period == "week":
@@ -715,18 +717,16 @@ def export_attendance(request):
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     writer = csv.writer(response)
 
-    # Header
     writer.writerow([
         "Student Name",
         "Email",
         "Class Group",
-        "Date",      # dd/mm/yy in rows
+        "Date",
         "Session",
         "Status",
         "Notes",
     ])
 
-    # Rows
     for e in enrollments:
         student_user = e.student.user
         for d in days_range:
@@ -734,28 +734,25 @@ def export_attendance(request):
                 rec = att_map.get((e.id, d, s))
                 status = rec.status if rec else "not marked"
                 notes = rec.description if rec and rec.description else ""
-                writer.writerow([
+                writer.writerow(csv_safe_row([
                     student_user.get_full_name(),
                     student_user.email,
                     classgroup.name,
-                    d.strftime("%d/%m/%y"),  # <-- updated format
+                    d.strftime("%d/%m/%y"),
                     s.title(),
                     status.title() if status != "not marked" else "n/a",
                     notes,
-                ])
+                ]))
 
     return response
-
 
 
 @role_required(CustomUser.Role.LECTURER)
 def export_class_students(request, classgroup_id):
     """
-    Export the students of a class group (and related fields) as CSV.
-    - One row per student enrolled in the class group.
-    - Dates are formatted as dd/mm/yy.
+    Export the students of an assigned class group as CSV.
     """
-    lecturer = get_object_or_404(Lecturer, user=request.user)
+    lecturer = _get_lecturer_or_404(request)
     classgroup = (
         ClassGroup.objects
         .filter(id=classgroup_id, lecturers=lecturer)
@@ -765,7 +762,6 @@ def export_class_students(request, classgroup_id):
     if not classgroup:
         return HttpResponse("Class group not found or access denied.", status=403)
 
-    # Pull enrollments for THIS class group only, with all useful relations
     enrollments = (
         Enrollment.objects
         .filter(class_group=classgroup)
@@ -778,16 +774,14 @@ def export_class_students(request, classgroup_id):
         .order_by("student__user__full_name", "student__user__id")
     )
 
-    # CSV response setup
     base = re.sub(r"[^A-Za-z0-9._-]+", "_", classgroup.name).strip("_") or "class"
-    today_str = timezone.localdate().strftime("%Y-%m-%d")  # keep filename ISO for sorting
+    today_str = timezone.localdate().strftime("%Y-%m-%d")
     filename = f"students_{base}_{today_str}.csv"
 
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     writer = csv.writer(response)
 
-    # Header
     writer.writerow([
         "Full Name",
         "Email",
@@ -797,8 +791,8 @@ def export_class_students(request, classgroup_id):
         "Class Group",
         "Course",
         "Department",
-        "Date Enrolled (Class)",   # dd/mm/yy
-        "User Date Joined",        # dd/mm/yy
+        "Date Enrolled (Class)",
+        "User Date Joined",
         "Emergency Name",
         "Emergency Relation",
         "Emergency Phone",
@@ -808,10 +802,8 @@ def export_class_students(request, classgroup_id):
         "Parent Emails",
     ])
 
-    # Date format required
     dfmt = "%d/%m/%y"
 
-    # Rows
     for e in enrollments:
         stu = e.student
         u = stu.user
@@ -822,7 +814,7 @@ def export_class_students(request, classgroup_id):
         parent_phones = "; ".join(filter(None, [p.phone_number for p in parents]))
         parent_emails = "; ".join(filter(None, [p.email for p in parents]))
 
-        writer.writerow([
+        writer.writerow(csv_safe_row([
             u.get_full_name(),
             u.email,
             u.identity_card_number,
@@ -840,6 +832,6 @@ def export_class_students(request, classgroup_id):
             parent_roles,
             parent_phones,
             parent_emails,
-        ])
+        ]))
 
     return response
